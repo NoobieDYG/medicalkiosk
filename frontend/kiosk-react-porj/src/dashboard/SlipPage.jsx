@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { apiFetch } from './doctorApi.js';
-import OpdSlip from './OpdSlip.jsx';
 import './slipPage.css';
 
 const POLL_MS = 5000;
@@ -80,12 +79,12 @@ export default function SlipPage() {
   return (
     <div className="slip-page">
       <div className="slip-page__inner">
-        <OpdSlip slip={slip} />
+        <h1>Queue token {slip.token_number ?? "unavailable"}</h1>
 
         <p className="slip-page__status">
           {slip.status === 'completed'
             ? 'Your visit is complete.'
-            : 'This slip updates automatically as your doctor adds notes.'}
+            : 'Please wait for hospital staff to call your token.'}
         </p>
         {retryNote && <p className="slip-page__error">{retryNote}</p>}
 

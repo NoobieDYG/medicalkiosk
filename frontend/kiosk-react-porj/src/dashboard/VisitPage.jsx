@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch } from './doctorApi.js';
-import { formatDateTime } from './format.js';
 import OpdSlip from './OpdSlip.jsx';
 
 const SECTIONS = [

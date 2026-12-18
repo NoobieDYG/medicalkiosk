@@ -1,26 +1,36 @@
+from __future__ import annotations
+
 import io
 import os
 import tempfile
 import wave
 
-from faster_whisper import WhisperModel
-from piper import PiperVoice
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from faster_whisper import WhisperModel
+    from piper import PiperVoice
 from pathlib import Path
 
 PIPER_MODEL_PATH = str(Path(__file__).resolve().parent.parent / "models" / "en_US-lessac-medium.onnx")
 _whisper_model = None
 _piper_voice = None
 
-WHISPER_MODEL_SIZE = "base"  
-
 def get_whisper_model() -> WhisperModel:
+    from faster_whisper import WhisperModel
+
     global _whisper_model
     if _whisper_model is None:
-        _whisper_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+        model_path = os.getenv("WHISPER_MODEL_PATH")
+        if not model_path or not Path(model_path).is_dir():
+            raise RuntimeError("WHISPER_MODEL_PATH must point to a staged local model")
+        _whisper_model = WhisperModel(model_path, device="cpu", compute_type="int8", local_files_only=True)
     return _whisper_model
 
 
 def get_piper_voice() -> PiperVoice:
+    from piper import PiperVoice
+
     global _piper_voice
     if _piper_voice is None:
         _piper_voice = PiperVoice.load(PIPER_MODEL_PATH)
@@ -54,6 +64,6 @@ def synthesize_speech(text: str) -> bytes:
         wav_file.setnchannels(1)
         wav_file.setsampwidth(2)
         wav_file.setframerate(voice.config.sample_rate)
-        voice.synthesize(text, wav_file)
+        voice.synthesize_wav(text, wav_file)
 
     return buffer.getvalue()

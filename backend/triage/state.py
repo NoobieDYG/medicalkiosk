@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypedDict
 
 
 @dataclass
@@ -18,6 +18,36 @@ class SymptomFacts:
     duration: str | None = None
     severity: int | None = None
     red_flags: list[str] = field(default_factory=list)
+
+
+
+class DoctorOption(TypedDict):
+    id: int
+    name: str
+
+
+class ConversationEvent(TypedDict):
+    type: str
+    at: str
+    data: dict[str, Any]
+
+
+class ConversationState(TypedDict, total=False):
+    stage: str
+    messages: list[dict[str, str]]
+    events: list[ConversationEvent]
+    patient_data: dict[str, Any]
+    symptom_data: dict[str, Any]
+    doctor_options: list[DoctorOption]
+    selected_doctor_id: int | None
+    department: str | None
+    icd_code: str | None
+    patient_id: int | None
+    patient_registration_pending: bool
+    hospital_id: int
+    kiosk_id: int | None
+    ai_impression: str | None
+    created_at_epoch: float
 
 
 def state_snapshot(state: dict[str, Any]) -> dict[str, Any]:

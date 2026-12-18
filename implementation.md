@@ -32,7 +32,21 @@ The following foundation work has been completed:
 - Scoped patient lookup, patient creation/update, doctor availability, schedules, and ICD routing by hospital.
 - Added PostgreSQL advisory-lock-based queue token allocation with row locking.
 
-The next implementation priority is database migrations, schema constraints, retention controls, and broader integration tests. The current SQLAlchemy `create_all` path is still suitable only for development; production upgrades need a migration tool.
+Repository updates now cover the following phases. This table records the current implementation and the remaining acceptance work.
+
+| Phase | Implemented | Pending |
+|---|---|---|
+| 0 | Setup and configuration guides, security reporting, dependency lock, Compose, synthetic doctor seed, and frontend build | Owner-selected license and live Compose smoke test |
+| 1 | Configured hospital scope in patient, doctor, visit, queue, slip, device, and routing paths, plus relational tenant constraints | Managed multi-site authorization, device registry, and per-hospital provider settings |
+| 2 | Ollama, Gemini, OpenAI-compatible and Anthropic routing, explicit external patient-data opt-in, local voice staging, and response schema checks | Live adapter and model capability checks, cancellation, and deployment-level outbound enforcement |
+| 3 | Typed state interfaces over legacy sessions, correction history, symptom undo, and persisted intake events | Full event projection as the source of state, broader undo, and confirmation of sensitive corrections |
+| 4 | Emergency scan before model invocation, a durable staff alert and pause, deterministic confirmation and factual intake summaries | Hospital review of escalation rules and clinical evaluation |
+| 5 | Alembic revisions, atomic booking, UTC daily queue uniqueness, session expiry, HTTP turn serialization, and a per-installation retention command | Live migration and concurrency tests, lock recovery under service failures, and retention for infrastructure stores |
+| 6 | Scoped doctor access, short-lived credentials that invalidate on password changes, login throttling, and scoped access audit logging | Front desk and administrator roles, registration, and durable audit sink and revocation configuration |
+| 7 | WebSocket origins, bounded input, correlation logs, hidden SQL parameters, and local model host policy | Production infrastructure controls and complete security validation |
+| 8 | Versioned routes with legacy aliases, text fallback, staff alerts, and public queue-status-only links | Complete typed WebSocket event contract and browser end-to-end validation |
+| 9 | HTTP booking and WebSocket emergency integration tests, unit tests, and a small synthetic fallback evaluation | Live service and outage coverage, broader clinical evaluation, and review of the known speech-recognition and multilingual emergency misses |
+| 10 | Liveness, database, Redis and local model readiness, optional voice asset check, and operational procedures | Live readiness verification and voice synthesis tests, metrics infrastructure, restore drills, and high availability |
 
 ## 1. Product Boundary
 

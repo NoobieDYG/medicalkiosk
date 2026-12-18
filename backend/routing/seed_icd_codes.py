@@ -1,5 +1,7 @@
+from config import settings
 from databases.db import SessionLocal
 from databases.models import ICDCodes
+from llm.policies import external_phi_enabled
 from triage.embeddings import get_embedding
 
 ICD_SEED_DATA = [
@@ -31,12 +33,15 @@ ICD_SEED_DATA = [
 
 
 def seed():
-    db = SessionLocal()
-    db.query(ICDCodes).delete()
-    for code, description, department in ICD_SEED_DATA:
-        db.add(ICDCodes(code=code, description=description, department=department, embedding=get_embedding(description)))
-    db.commit()
-    db.close()
+    with SessionLocal.begin() as db:
+        for code, description, department in ICD_SEED_DATA:
+            row = db.query(ICDCodes).filter_by(hospital_id=settings.hospital_id, code=code).first()
+            if row is None:
+                db.add(ICDCodes(
+                    hospital_id=settings.hospital_id, code=code, description=description,
+                    department=department,
+                    embedding=get_embedding(description) if external_phi_enabled() else None,
+                ))
     print(f"Seeded {len(ICD_SEED_DATA)} ICD codes.")
 
 

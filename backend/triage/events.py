@@ -45,6 +45,8 @@ def project_events(initial_state: dict[str, Any], events: list[dict[str, Any]]) 
             field = data.get("field")
             if section in {"patient_data", "symptom_data"} and field:
                 state.setdefault(section, {})[field] = data.get("value")
+        elif event_type == "symptom_correction_undone" and data.get("field"):
+            state.setdefault("symptom_data", {})[data["field"]] = data.get("value")
         elif event_type == "workflow_state_changed" and data.get("field"):
             state[data["field"]] = data.get("value")
     return state

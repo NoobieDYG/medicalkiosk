@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from triage.prompts import analyze_patient_turn, answer_patient_question
+from triage.prompts import analyze_patient_turn
 
 logger = logging.getLogger(__name__)
 LLM_RETRY_COOLDOWN_SECONDS = 60
@@ -194,22 +194,21 @@ def fallback_turn_analysis(message: str, state: dict) -> dict:
         analysis["patient_updates"]["name"] = name_match.group(1).title()
 
     if state.get("doctor_options"):
-        number_match = re.search(r"\b(?:doctor\s*)?(\d{1,2})\b", lower)
-        if number_match:
-            analysis["doctor_selection_number"] = int(number_match.group(1))
-        else:
-            for word, number in ORDINAL_NUMBERS.items():
-                if re.search(rf"\b{word}\b", lower):
-                    analysis["doctor_selection_number"] = number
-                    break
+        has_selection_context = re.fullmatch(r"\d{1,2}", lower) or re.search(r"\b(?:doctor|choose|select|option)\b", lower)
+        if has_selection_context:
+            choices = {int(number) for number in re.findall(r"\b\d{1,2}\b", lower)}
+            choices.update(number for word, number in ORDINAL_NUMBERS.items() if re.search(rf"\b{word}\b", lower))
+            if len(choices) == 1:
+                analysis["doctor_selection_number"] = choices.pop()
 
+    symptom_report = re.split(r"\b(?:actually|i meant|rather)\b", lower)[-1]
     for symptom in SYMPTOM_KEYWORDS:
-        if symptom in lower:
+        if symptom in symptom_report:
             analysis["symptom_updates"]["symptom"] = symptom
             break
 
     for body_part in BODY_PART_KEYWORDS:
-        if body_part in lower:
+        if body_part in symptom_report:
             analysis["symptom_updates"]["body_part"] = body_part
             break
 
@@ -268,15 +267,7 @@ def fallback_question_answer(question: str) -> str:
 
 
 def answer_question(question: str, state: dict) -> str:
-    global _llm_retry_after
-    if time.monotonic() < _llm_retry_after:
-        return fallback_question_answer(question)
-    try:
-        return answer_patient_question(question, compact_state_snapshot(state))
-    except Exception:
-        _llm_retry_after = time.monotonic() + LLM_RETRY_COOLDOWN_SECONDS
-        logger.warning("LLM question answer failed; using local fallback for this conversation")
-        return fallback_question_answer(question)
+    return fallback_question_answer(question)
 
 
 def resolve_doctor_choice(analysis: dict, message: str, doctor_options: list | None) -> dict | None:
@@ -294,13 +285,17 @@ def resolve_doctor_choice(analysis: dict, message: str, doctor_options: list | N
 
     best_match = None
     best_score = 0
+    second_score = 0
     for doctor in doctor_options:
         doctor_name = str(doctor.get("name", "")).lower()
         score = SequenceMatcher(None, name, doctor_name).ratio()
         if name in doctor_name:
             score = max(score, 0.9)
         if score > best_score:
+            second_score = best_score
             best_score = score
             best_match = doctor
+        else:
+            second_score = max(second_score, score)
 
-    return best_match if best_score >= 0.72 else None
+    return best_match if best_score >= 0.72 and best_score - second_score >= 0.08 else None

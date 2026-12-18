@@ -3,6 +3,8 @@ import os
 import dotenv
 import httpx
 
+from llm.policies import external_phi_enabled
+
 
 dotenv.load_dotenv()
 
@@ -11,6 +13,8 @@ EMBEDDING_DIMENSIONS = 512
 
 
 def get_embedding(text: str) -> list:
+    if not external_phi_enabled():
+        raise RuntimeError("External symptom embeddings are disabled by privacy policy")
     endpoint = os.getenv("AZURE_OPENAI_ENDPOINT", "").rstrip("/")
     api_key = os.getenv("AZURE_OPENAI_API_KEY")
     api_version = os.getenv("AZURE_OPENAI_API_VERSION", "2024-02-01")

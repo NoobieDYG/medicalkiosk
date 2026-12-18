@@ -2,7 +2,8 @@ import { useState, useRef, useCallback } from 'react';
 import TriageSocket from '../lib/websocket';
 import { MicRecorder, TtsPlayer } from '../lib/audio';
 
-const WS_URL_BASE = 'ws://localhost:8000/ws/kiosk'; // hospital and kiosk IDs are appended at connection time
+const WS_PROTOCOL = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_URL_BASE = `${WS_PROTOCOL}//${window.location.host}/api/v1/ws/kiosk`;
 const READY_TO_FINALIZE_STAGE = 'ready_to_finalize';
 
 export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) {
@@ -10,6 +11,8 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) 
   const [transcriptLines, setTranscriptLines] = useState([]);
   const [doctorList, setDoctorList] = useState(null);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+  const [externalPatientDataEnabled, setExternalPatientDataEnabled] = useState(false);
+  const [stage, setStage] = useState(null);
   const [micActive, setMicActive] = useState(false);
 
   const socketRef = useRef(null);
@@ -28,7 +31,10 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) 
       onTextMessage: (message) => {
         switch (message.type) {
           case 'assistant_text':
-            setMascotState('talking');
+            setMascotState('idle');
+            setStage(message.stage);
+            if (message.stage === "greeting") setExternalPatientDataEnabled(Boolean(message.external_patient_data_enabled));
+            if (message.stage !== 'awaiting_doctor_choice') setDoctorList(null);
             setTranscriptLines((lines) => [...lines, message.text]);
             // Stage is authoritative and rides on every assistant_text message,
             // so derive confirmation state from it instead of trusting a single
@@ -52,7 +58,18 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) 
             setDoctorList(null);
             setAwaitingConfirmation(false);
             setMascotState('idle');
+            setTranscriptLines([]);
+            ttsRef.current?.close();
+            ttsRef.current = null;
+            setStage(null);
             onTokenIssued?.(message.token);
+            break;
+          case 'session_expired':
+            stopMic();
+            setStage('session_ended');
+            setTranscriptLines([]);
+            setDoctorList(null);
+            setAwaitingConfirmation(false);
             break;
           case 'error':
             setTranscriptLines((lines) => [...lines, `⚠ ${message.detail}`]);
@@ -67,7 +84,15 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) 
         ttsRef.current?.enqueue(arrayBuffer);
       },
       onClose: () => {
+        if (socketRef.current !== socket) return;
         socketRef.current = null;
+        stopMic();
+        setTranscriptLines([]);
+        setDoctorList(null);
+        setAwaitingConfirmation(false);
+        setStage('session_ended');
+        ttsRef.current?.close();
+        ttsRef.current = null;
       },
       onError: () => {
         setTranscriptLines((lines) => [...lines, '⚠ Connection lost. Please restart.']);
@@ -77,11 +102,20 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) 
     const url = `${WS_URL_BASE}/${hospitalId}/${kioskId}`;
     socket.connect(url);
     socketRef.current = socket;
-    ttsRef.current = new TtsPlayer();
+    try {
+      ttsRef.current = new TtsPlayer();
+    } catch {
+      ttsRef.current = null;
+    }
   }, [hospitalId, kioskId, onTokenIssued, stopMic]);
 
   const disconnect = useCallback(() => {
     stopMic();
+    setTranscriptLines([]);
+    setDoctorList(null);
+    setStage(null);
+    ttsRef.current?.close();
+    ttsRef.current = null;
     setAwaitingConfirmation(false);
     socketRef.current?.disconnect();
     socketRef.current = null;
@@ -109,7 +143,8 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) 
   }, [stopMic]);
 
   const sendMessage = useCallback((text) => {
-    socketRef.current?.send({ type: 'message', text });
+    if (!socketRef.current?.isConnected()) return;
+    socketRef.current.send({ type: 'message', text });
     setTranscriptLines((lines) => [...lines, text]);
     setMascotState('processing');
   }, []);
@@ -125,6 +160,8 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) 
 
   return {
     mascotState,
+    stage,
+    externalPatientDataEnabled,
     transcriptLines,
     doctorList,
     awaitingConfirmation,

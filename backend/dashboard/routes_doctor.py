@@ -1,7 +1,13 @@
+from config import settings
+
 import datetime
+import hashlib
+import logging
+
+from redis.exceptions import RedisError
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -13,7 +19,9 @@ from .auth import (
     verify_password,
 )
 from databases.db import get_db
-from databases.models import Doctors, Patients, Queue, Visits
+from databases.redis_client import redis_client
+from triage.session import MEMORY_ONLY
+from databases.models import Doctors, Patients, Queue, StaffEscalation, Visits
 from .slip import build_slip, get_owned_visit
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
@@ -22,8 +30,11 @@ doctor_router = APIRouter(prefix="/doctor", tags=["doctor"])
 
 
 
+audit_logger = logging.getLogger("medicalkiosk.audit")
+
+
 class LoginRequest(BaseModel):
-    email: str
+    email: str = Field(min_length=3, max_length=254)
     password: str = Field(max_length=72)
 
 
@@ -56,10 +67,27 @@ def doctor_to_dict(doctor: Doctors) -> dict:
 # ---------- auth ----------
 
 @auth_router.post("/login")
-def login(body: LoginRequest, db: Session = Depends(get_db)):
+def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    email = body.email.strip().lower()
+    if not MEMORY_ONLY:
+        account_key = hashlib.sha256(email.encode()).hexdigest()
+        address = request.client.host if request.client else "unknown"
+        ip_key = hashlib.sha256(address.encode()).hexdigest()
+        keys = [f"login:{settings.hospital_id}:account:{account_key}", f"login:{settings.hospital_id}:ip:{ip_key}"]
+        try:
+            with redis_client.pipeline() as pipeline:
+                for key in keys:
+                    pipeline.incr(key)
+                    pipeline.expire(key, 300, nx=True)
+                account_attempts, _, ip_attempts, _ = pipeline.execute()
+        except RedisError as exc:
+            raise HTTPException(status_code=503, detail="Login is temporarily unavailable") from exc
+        if account_attempts > 10 or ip_attempts > 50:
+            raise HTTPException(status_code=429, detail="Too many login attempts")
+
     doctor = (
         db.query(Doctors)
-        .filter(func.lower(Doctors.email) == body.email.strip().lower())
+        .filter(Doctors.hospital_id == settings.hospital_id, func.lower(Doctors.email) == email)
         .first()
     )
     # Same message for "no such email" and "wrong password" on purpose.
@@ -70,8 +98,9 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
     ):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
+    audit_logger.info("staff_login hospital=%s doctor=%s", doctor.hospital_id, doctor.id)
     return {
-        "access_token": create_access_token(doctor.id),
+        "access_token": create_access_token(doctor),
         "token_type": "bearer",
         "doctor": doctor_to_dict(doctor),
     }
@@ -128,6 +157,8 @@ def list_tokens(
         .filter(
             Visits.doctor_id == doctor.id,
             Visits.hospital_id == doctor.hospital_id,
+            Patients.hospital_id == doctor.hospital_id,
+            Queue.hospital_id == doctor.hospital_id,
         )
     )
     if scope == "current":
@@ -139,6 +170,7 @@ def list_tokens(
             .limit(50)
         )
 
+    audit_logger.info("token_list_read hospital=%s doctor=%s", doctor.hospital_id, doctor.id)
     return [
         {
             "visit_id": visit.id,
@@ -158,7 +190,9 @@ def list_tokens(
 # ---------- visit detail ----------
 
 def visit_detail(db: Session, visit: Visits) -> dict:
-    patient = db.get(Patients, visit.patient_id)
+    patient = db.query(Patients).filter_by(id=visit.patient_id, hospital_id=visit.hospital_id).first()
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Visit not found")
     return {
         "visit_id": visit.id,
         "patient": {
@@ -182,6 +216,7 @@ def get_visit(
     db: Session = Depends(get_db),
 ):
     visit = get_owned_visit(db, visit_id, doctor)
+    audit_logger.info("visit_read hospital=%s doctor=%s visit=%s", doctor.hospital_id, doctor.id, visit.id)
     return visit_detail(db, visit)
 
 
@@ -206,6 +241,7 @@ def save_slip_section(
         setattr(visit, field, value.strip())
     db.commit()
     db.refresh(visit)
+    audit_logger.info("slip_edit hospital=%s doctor=%s visit=%s", doctor.hospital_id, doctor.id, visit.id)
     return build_slip(db, visit)
 
 
@@ -219,9 +255,35 @@ def complete_visit(
     if visit.completed_at is None:
         visit.completed_at = datetime.datetime.now(datetime.UTC)
         visit.status = "completed"
-        queue = db.query(Queue).filter(Queue.visit_id == visit.id).first()
+        queue = db.query(Queue).filter_by(visit_id=visit.id, hospital_id=visit.hospital_id).first()
         if queue is not None:
             queue.status = "completed"
         db.commit()
         db.refresh(visit)
+        audit_logger.info("visit_complete hospital=%s doctor=%s visit=%s", doctor.hospital_id, doctor.id, visit.id)
     return visit_detail(db, visit)
+
+@doctor_router.get("/escalations")
+def list_escalations(doctor: Doctors = Depends(get_current_doctor), db: Session = Depends(get_db)):
+    alerts = (
+        db.query(StaffEscalation)
+        .filter_by(hospital_id=doctor.hospital_id, cleared_at=None)
+        .order_by(StaffEscalation.created_at)
+        .limit(100)
+        .all()
+    )
+    return [{"id": alert.session_id, "kiosk_id": alert.kiosk_id, "created_at": alert.created_at} for alert in alerts]
+
+
+@doctor_router.post("/escalations/{alert_id}/clear")
+def clear_escalation(alert_id: str, doctor: Doctors = Depends(get_current_doctor), db: Session = Depends(get_db)):
+    alert = db.query(StaffEscalation).filter_by(
+        session_id=alert_id, hospital_id=doctor.hospital_id,
+    ).with_for_update().first()
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if alert.cleared_at is None:
+        alert.cleared_at = datetime.datetime.now(datetime.UTC)
+        alert.cleared_by = doctor.id
+        db.commit()
+    return {"cleared": True}

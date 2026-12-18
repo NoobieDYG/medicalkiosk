@@ -1,9 +1,16 @@
+import os
+import re
+
+from config import settings
+from triage.agent import URGENT_PATTERNS
+from triage.escalation import EMERGENCY_MESSAGE
+
 import logging
 
 from sqlalchemy.orm import Session
 
 from doctor.doctors import get_available_doctors_by_department
-from patient.patients import create_patient, get_patient_by_phone, update_patient_details
+from patient.patients import get_patient_by_phone, update_patient_details
 from routing.icd_routing import map_symptom_to_department
 from triage.agent import (
     TriageTurnResult,
@@ -14,8 +21,8 @@ from triage.agent import (
 )
 from triage.actions import ActionValidationError, validate_patient_update, validate_symptom_update
 from triage.events import append_event, record_state_changes
-from triage.prompts import extract_symptom_data, generate_ai_impression
-from triage.state import state_snapshot
+from triage.prompts import extract_symptom_data
+from triage.state import ConversationState, state_snapshot
 from triage.stages import TriageStage
 
 logger = logging.getLogger(__name__)
@@ -29,7 +36,7 @@ FOLLOW_UP_QUESTIONS = {
 }
 PATIENT_FIELD_QUESTIONS = {
     "phone": "Can I get your phone number to pull up your records?",
-    "name": "I do not see that phone number in our records yet. What is your full name?",
+    "name": "What is your full name?",
     "age": "Thanks. What is your age?",
     "gender": "And your gender? You can say male, female, or other.",
 }
@@ -77,11 +84,7 @@ def build_triage_impression(symptom_data: dict) -> str:
     if not facts:
         return "No symptom details were captured. For doctor review only - not a diagnosis."
 
-    try:
-        return generate_ai_impression(symptom_data)
-    except Exception:
-        logger.exception("AI impression generation failed; using deterministic fallback")
-        return f"Patient reports {facts}. For doctor review only - not a diagnosis."
+    return f"Patient reports {facts}. For doctor review only - not a diagnosis."
 
 
 def _stage_for_missing_symptoms(missing: list) -> str:
@@ -105,12 +108,11 @@ def _set_patient_from_record(state: dict, patient) -> None:
 def _apply_patient_updates(db: Session, state: dict, updates: dict) -> list[str]:
     changed = []
     patient_data = state["patient_data"]
-    current_patient_id = state.get("patient_id")
 
     try:
         validated = validate_patient_update(updates)
-    except ActionValidationError as exc:
-        logger.warning("Rejected patient update: %s", exc)
+    except ActionValidationError:
+        logger.warning("Rejected patient update")
         return changed
 
     phone = validated.phone
@@ -118,14 +120,6 @@ def _apply_patient_updates(db: Session, state: dict, updates: dict) -> list[str]
         patient_data["phone"] = phone
         state["pending_phone"] = phone
         changed.append("phone")
-
-        patient = get_patient_by_phone(db, phone, hospital_id=state.get("hospital_id"))
-        if patient:
-            _set_patient_from_record(state, patient)
-            patient_data = state["patient_data"]
-        elif not current_patient_id:
-            state["patient_id"] = None
-            patient_data["is_existing"] = False
 
     for field in ("name", "age", "gender"):
         value = getattr(validated, field)
@@ -164,8 +158,8 @@ def _apply_symptom_updates(state: dict, updates: dict) -> list[str]:
 
     try:
         validated = validate_symptom_update(updates)
-    except ActionValidationError as exc:
-        logger.warning("Rejected symptom update: %s", exc)
+    except ActionValidationError:
+        logger.warning("Rejected symptom update")
         return changed
 
     for field in REQUIRED_SYMPTOM_FIELDS:
@@ -190,13 +184,14 @@ def _fill_symptoms_with_extractor(state: dict, user_message: str, analysis: dict
     try:
         extracted = extract_symptom_data(user_message)
     except Exception:
-        logger.exception("Symptom extraction failed; continuing with turn analysis only")
+        logger.warning("Symptom extraction failed; using turn analysis only")
         return []
 
     return _apply_symptom_updates(state, extracted)
 
 
-def _maybe_create_patient(db: Session, state: dict) -> bool:
+def _prepare_patient(db: Session, state: dict) -> bool:
+    state["patient_registration_pending"] = False
     if state.get("patient_id"):
         return False
 
@@ -204,16 +199,19 @@ def _maybe_create_patient(db: Session, state: dict) -> bool:
     if get_missing_patient_fields(state):
         return False
 
-    patient = create_patient(
-        db,
-        name=patient_data["name"],
-        age=int(patient_data["age"]),
-        gender=patient_data["gender"],
-        phone=patient_data["phone"],
-        hospital_id=state.get("hospital_id") or 1,
-    )
-    _set_patient_from_record(state, patient)
-    state["patient_data"]["is_existing"] = False
+    hospital_id = state.get("hospital_id") or settings.hospital_id
+    patient = get_patient_by_phone(db, patient_data["phone"], hospital_id=hospital_id)
+    if patient is not None:
+        stored_name = " ".join((patient.name or "").casefold().split())
+        submitted_name = " ".join(patient_data["name"].casefold().split())
+        if stored_name != submitted_name:
+            return False
+        # Keep the current kiosk's report private from the existing record.
+        state["patient_id"] = patient.id
+        patient_data["is_existing"] = True
+        return True
+
+    state["patient_registration_pending"] = True
     return True
 
 
@@ -253,7 +251,9 @@ def _next_step(db: Session, state: dict) -> TriageTurnResult:
         state["stage"] = TriageStage.IDENTIFYING_PATIENT.value
         return TriageTurnResult(reply=PATIENT_FIELD_QUESTIONS[missing_patient[0]])
 
-    _maybe_create_patient(db, state)
+    if not state.get("patient_id") and not _prepare_patient(db, state):
+        state["stage"] = TriageStage.IDENTIFYING_PATIENT.value
+        return TriageTurnResult(reply="Please check your name and phone number, or ask the front desk for help.")
 
     if state.get("selected_doctor_id"):
         state["stage"] = TriageStage.READY_TO_FINALIZE.value
@@ -278,10 +278,48 @@ def _select_doctor(state: dict, doctor: dict) -> TriageTurnResult:
     )
 
 
-def process_turn(db: Session, state: dict, user_message: str) -> TriageTurnResult:
+def process_turn(db: Session, state: ConversationState, user_message: str) -> TriageTurnResult:
     ensure_triage_state(state)
     before = state_snapshot(state)
     append_event(state, "patient_message_received", message_length=len(user_message))
+    configured_patterns = tuple(
+        item.strip().casefold()
+        for item in os.getenv("TRIAGE_URGENT_PHRASES", "").split("|")
+        if item.strip()
+    )
+    normalized = " ".join(user_message.casefold().split())
+    if state["stage"] == TriageStage.STAFF_HANDOFF.value or any(
+        phrase in normalized for phrase in (*URGENT_PATTERNS, *configured_patterns)
+    ):
+        if state["stage"] != TriageStage.STAFF_HANDOFF.value:
+            state["stage"] = TriageStage.STAFF_HANDOFF.value
+            append_event(state, "urgent_indicator_detected")
+            record_state_changes(state, before, state_snapshot(state))
+        return TriageTurnResult(reply=EMERGENCY_MESSAGE)
+
+    if normalized in {"undo", "undo last change"}:
+        reverted = {
+            event["data"]["source_index"] for event in state["events"]
+            if event["type"] == "symptom_correction_undone"
+        }
+        for index in range(len(state["events"]) - 1, -1, -1):
+            event = state["events"][index]
+            if event["type"] != "symptom_fact_corrected" or index in reverted:
+                continue
+            data = event["data"]
+            if data["previous"] is not None:
+                state["symptom_data"][data["field"]] = data["previous"]
+                state["doctor_options"] = []
+                state["selected_doctor_id"] = None
+                state["department"] = None
+                state["icd_code"] = None
+                append_event(state, "symptom_correction_undone", source_index=index,
+                             field=data["field"], value=data["previous"])
+                result = _next_step(db, state)
+                record_state_changes(state, {**before, "symptom_data": state["symptom_data"]}, state_snapshot(state))
+                return result
+        return TriageTurnResult(reply="There is no previous symptom correction to undo.")
+
     analysis = understand_turn(user_message, state)
 
     _apply_patient_updates(db, state, analysis.get("patient_updates") or {})
@@ -300,19 +338,6 @@ def process_turn(db: Session, state: dict, user_message: str) -> TriageTurnResul
         state["ai_impression"] = None
 
     doctor_choice = resolve_doctor_choice(analysis, user_message, state.get("doctor_options"))
-
-    if analysis.get("needs_urgent_attention"):
-        append_event(state, "urgent_indicator_detected")
-        state["stage"] = TriageStage.COLLECTING_SYMPTOMS.value
-        result = TriageTurnResult(
-            reply=(
-                "Some of what you described may need urgent attention. "
-                "Please ask the nearest staff member for immediate help. "
-                "I can continue the kiosk intake if you are safe to do so."
-            )
-        )
-        record_state_changes(state, before, state_snapshot(state))
-        return result
 
     if analysis.get("wants_doctor_change"):
         state["selected_doctor_id"] = None
@@ -338,7 +363,8 @@ def process_turn(db: Session, state: dict, user_message: str) -> TriageTurnResul
         record_state_changes(state, before, state_snapshot(state))
         return result
 
-    if analysis.get("wants_finalize") and state.get("selected_doctor_id") and state.get("patient_id"):
+    confirmation = re.fullmatch(r"(?:yes[, ]+)?(?:confirm(?: booking)?|book (?:it|the appointment)|issue my token|go ahead)[.!]?", normalized)
+    if confirmation and state["stage"] == TriageStage.READY_TO_FINALIZE.value and state.get("selected_doctor_id") and (state.get("patient_id") or state.get("patient_registration_pending")):
         state["stage"] = TriageStage.READY_TO_FINALIZE.value
         result = TriageTurnResult(reply="Done, I am issuing your token now.", finalize_requested=True)
         record_state_changes(state, before, state_snapshot(state))

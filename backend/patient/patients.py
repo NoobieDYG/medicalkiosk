@@ -1,3 +1,5 @@
+from config import settings
+
 from sqlalchemy.orm import Session
 
 from databases.models import Patients
@@ -5,13 +7,12 @@ from databases.models import Patients
 
 def get_patient_by_phone(db: Session, phone: str, hospital_id: int | None = None):
     query = db.query(Patients).filter(Patients.phone == phone)
-    if hospital_id is not None:
-        query = query.filter(Patients.hospital_id == hospital_id)
+    query = query.filter(Patients.hospital_id == (hospital_id if hospital_id is not None else settings.hospital_id))
     return query.first()
 
 
-def create_patient(db: Session, name: str, age: int, gender: str, phone: str, hospital_id: int = 1) -> Patients:
-    patient = Patients(name=name, age=age, gender=gender, phone=phone, hospital_id=hospital_id)
+def create_patient(db: Session, name: str, age: int, gender: str, phone: str, hospital_id: int | None = None) -> Patients:
+    patient = Patients(name=name, age=age, gender=gender, phone=phone, hospital_id=hospital_id if hospital_id is not None else settings.hospital_id)
     db.add(patient)
     db.commit()
     db.refresh(patient)
@@ -29,8 +30,7 @@ def update_patient_details(
     hospital_id: int | None = None,
 ) -> Patients | None:
     query = db.query(Patients).filter(Patients.id == patient_id)
-    if hospital_id is not None:
-        query = query.filter(Patients.hospital_id == hospital_id)
+    query = query.filter(Patients.hospital_id == (hospital_id if hospital_id is not None else settings.hospital_id))
     patient = query.first()
     if patient is None:
         return None

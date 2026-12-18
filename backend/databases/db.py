@@ -1,13 +1,11 @@
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
-import os
-import sys
-from dotenv import load_dotenv
-load_dotenv()
+from config import settings
 
-DATABASE_URL = os.getenv('DATABASE_URL')
+if not settings.database_url:
+    raise RuntimeError("DATABASE_URL is required")
 
-engine = create_engine(DATABASE_URL, echo=True)
+engine = create_engine(settings.database_url, hide_parameters=True)
 
 SessionLocal = sessionmaker(
     autocommit=False,
@@ -19,22 +17,15 @@ SessionLocal = sessionmaker(
 class Base(DeclarativeBase):
     pass
 
-print('db base', id(Base))
-
-def init_db():  
+def init_db():
+    """Initialize a disposable development database."""
     from . import models
-    try:
-        with engine.begin() as conn:
-            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        print("pgvector extension ready.")
-    except Exception as exc:
-        print(f"pgvector extension unavailable, continuing without it: {exc}")
 
-    Base.metadata.create_all(bind=engine)
-    print("Database tables created successfully.")
-    with engine.connect() as conn:
-        result = conn.execute(text("SELECT current_database(), current_schema()"))
-        print(result.fetchone())
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as connection:
+            connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    models.Base.metadata.create_all(bind=engine)
+
 
 def get_db():
     db = SessionLocal()

@@ -1,6 +1,7 @@
-import json
 import os
-from urllib import error, request
+import httpx
+
+from .http_adapters import json_schema
 
 from ..errors import LLMProviderError
 from ..models import LLMRequest, LLMResponse
@@ -15,21 +16,17 @@ def complete(llm_request: LLMRequest) -> LLMResponse:
         "prompt": llm_request.user_content,
         "system": llm_request.system_prompt,
         "options": {"temperature": 0, "num_predict": llm_request.max_output_tokens},
-        "format": llm_request.response_schema or "",
+        "format": json_schema(llm_request.response_schema) if llm_request.response_schema else "",
     }
-    body = json.dumps(payload).encode("utf-8")
-    req = request.Request(
-        f"{base_url}/api/generate",
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
     timeout = max(1, int(os.getenv("LLM_TIMEOUT_SECONDS", "10")))
     try:
-        with request.urlopen(req, timeout=timeout) as response:
-            decoded = json.loads(response.read().decode("utf-8"))
-    except (error.URLError, TimeoutError, ValueError, OSError) as exc:
-        raise LLMProviderError(f"Ollama request failed: {exc}") from exc
+        response = httpx.post(f"{base_url}/api/generate", json=payload, timeout=timeout, trust_env=False)
+        response.raise_for_status()
+        decoded = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise LLMProviderError("Ollama request failed") from exc
+    if decoded.get("done_reason") == "length":
+        raise LLMProviderError("Ollama returned an incomplete response")
 
     text = decoded.get("response")
     if not isinstance(text, str) or not text.strip():

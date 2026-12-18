@@ -143,7 +143,8 @@ export class TtsPlayer {
     }
   }
 
-  clear() {
+  close() {
     this.queue = [];
+    this.audioContext.close().catch(() => {});
   }
 }

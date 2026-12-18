@@ -11,4 +11,5 @@ class TriageStage(str, Enum):
     RECOMMENDING_DOCTOR = "recommending_doctor"
     AWAITING_DOCTOR_CHOICE = "awaiting_doctor_choice"
     READY_TO_FINALIZE = "ready_to_finalize"
+    STAFF_HANDOFF = "staff_handoff"
     DONE = "done"

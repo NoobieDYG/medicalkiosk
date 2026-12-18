@@ -1,3 +1,5 @@
+from config import settings
+
 from datetime import datetime
 
 from sqlalchemy.orm import Session
@@ -21,13 +23,12 @@ def get_available_doctors_by_department(db: Session, department: str, hospital_i
             DoctorSchedules.end_time >= current_time,
         )
     )
-    if hospital_id is not None:
-        query = query.filter(Doctors.hospital_id == hospital_id, DoctorSchedules.hospital_id == hospital_id)
+    hospital_id = hospital_id if hospital_id is not None else settings.hospital_id
+    query = query.filter(Doctors.hospital_id == hospital_id, DoctorSchedules.hospital_id == hospital_id)
     return query.distinct().all()
 
 
 def get_doctor_by_id(db: Session, doctor_id: int, hospital_id: int | None = None):
     query = db.query(Doctors).filter(Doctors.id == doctor_id)
-    if hospital_id is not None:
-        query = query.filter(Doctors.hospital_id == hospital_id)
+    query = query.filter(Doctors.hospital_id == (hospital_id if hospital_id is not None else settings.hospital_id))
     return query.first()
