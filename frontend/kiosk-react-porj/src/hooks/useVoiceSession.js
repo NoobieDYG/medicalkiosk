@@ -2,7 +2,7 @@ import { useState, useRef, useCallback } from 'react';
 import TriageSocket from '../lib/websocket';
 import { MicRecorder, TtsPlayer } from '../lib/audio';
 
-const WS_URL_BASE = 'ws://localhost:8000/ws/kiosk'; // hospital and kiosk IDs are appended at connection time
+const WS_URL_BASE = (import.meta.env.VITE_WS_URL || 'ws://localhost:8000/ws/kiosk').replace(/\/$/, ''); // hospital and kiosk IDs are appended at connection time
 const READY_TO_FINALIZE_STAGE = 'ready_to_finalize';
 
 export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued }) {

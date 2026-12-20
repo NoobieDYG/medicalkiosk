@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import HTTPException
 from sqlalchemy.orm import Session
 
+from config import settings
 from databases.db import get_db
 from triage.logic import process_turn
 from triage.router import finalize_triage
@@ -84,6 +85,9 @@ async def handle_patient_turn(websocket: WebSocket, db: Session, session_id: str
 
 @router.websocket("/ws/kiosk/{hospital_id}/{kiosk_id}")
 async def triage_ws(hospital_id: int, kiosk_id: int, websocket: WebSocket, db: Session = Depends(get_db)):
+    if hospital_id != settings.hospital_id:
+        await websocket.close(code=1008, reason="Unknown hospital installation")
+        return
     try:
         verify_kiosk_secret(websocket.headers.get("x-kiosk-secret"))
     except SessionAuthorizationError:

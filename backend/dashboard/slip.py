@@ -6,16 +6,21 @@ from sqlalchemy.orm import Session
 from databases.models import Doctors, Patients, Queue, Visits
 
 
+HOSPITAL_SCOPED_ROLES = frozenset({"hospital_admin", "receptionist", "security_auditor"})
+
+
 def get_owned_visit(db: Session, visit_id: int, doctor: Doctors) -> Visits:
-    visit = (
-        db.query(Visits)
-        .filter(
-            Visits.id == visit_id,
-            Visits.doctor_id == doctor.id,
-            Visits.hospital_id == doctor.hospital_id,
-        )
-        .first()
+    role = getattr(doctor, "role", None) or "doctor"
+    query = db.query(Visits).filter(
+        Visits.id == visit_id,
+        Visits.hospital_id == doctor.hospital_id,
     )
+    if role == "doctor":
+        query = query.filter(Visits.doctor_id == doctor.id)
+    elif role not in HOSPITAL_SCOPED_ROLES:
+        raise HTTPException(status_code=403, detail="Insufficient role permissions")
+
+    visit = query.first()
     if visit is None:
         raise HTTPException(status_code=404, detail="Visit not found")
     return visit

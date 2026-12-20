@@ -1,7 +1,13 @@
 .vscode
 .env
 __pycache__
+*.pyc
+.venv/
 test.py
 prompt_analysis.py
 .github
 test2.py
+node_modules/
+dist/
+*.db
+*.sqlite3

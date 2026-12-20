@@ -1,6 +1,5 @@
 import json
 
-from llm.errors import LLMError
 from llm.router import complete_structured, complete_text
 
 
@@ -120,7 +119,7 @@ def extract_symptom_data(message: str) -> dict:
     default_data = {"symptom": None, "body_part": None, "duration": None, "severity": None}
 
     try:
-        text = _call_gemini(
+        text = _call_llm(
             message,
             EXTRACTION_SYSTEM_PROMPT,
             max_output_tokens=500,
@@ -128,7 +127,7 @@ def extract_symptom_data(message: str) -> dict:
         )
         extracted = json.loads(text)
         return {**default_data, **extracted}
-    except (json.JSONDecodeError, LLMError):
+    except json.JSONDecodeError:
         return default_data
 
 
@@ -153,7 +152,7 @@ def analyze_patient_turn(message: str, state_snapshot: dict) -> dict:
     )
 
     try:
-        text = _call_gemini(
+        text = _call_llm(
             prompt,
             TURN_ANALYSIS_SYSTEM_PROMPT,
             max_output_tokens=700,
@@ -161,7 +160,7 @@ def analyze_patient_turn(message: str, state_snapshot: dict) -> dict:
         )
         extracted = json.loads(text)
         return {**default_analysis, **extracted}
-    except (json.JSONDecodeError, LLMError):
+    except json.JSONDecodeError:
         return default_analysis
 
 
@@ -172,10 +171,10 @@ def answer_patient_question(question: str, state_snapshot: dict) -> str:
         "Patient question:\n"
         f"{question}"
     )
-    return _call_gemini(prompt, QUESTION_ANSWER_SYSTEM_PROMPT, max_output_tokens=180)
+    return _call_llm(prompt, QUESTION_ANSWER_SYSTEM_PROMPT, max_output_tokens=180)
 
 
 def generate_ai_impression(symptom_data: dict) -> str:
     facts = ", ".join(f"{k}: {v}" for k, v in symptom_data.items() if v)
-    text = _call_gemini(facts, IMPRESSION_SYSTEM_PROMPT, max_output_tokens=150)
+    text = _call_llm(facts, IMPRESSION_SYSTEM_PROMPT, max_output_tokens=150)
     return text.strip()

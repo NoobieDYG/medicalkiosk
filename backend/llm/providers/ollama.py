@@ -15,8 +15,9 @@ def complete(llm_request: LLMRequest) -> LLMResponse:
         "prompt": llm_request.user_content,
         "system": llm_request.system_prompt,
         "options": {"temperature": 0, "num_predict": llm_request.max_output_tokens},
-        "format": llm_request.response_schema or "",
     }
+    if llm_request.response_schema is not None:
+        payload["format"] = llm_request.response_schema
     body = json.dumps(payload).encode("utf-8")
     req = request.Request(
         f"{base_url}/api/generate",

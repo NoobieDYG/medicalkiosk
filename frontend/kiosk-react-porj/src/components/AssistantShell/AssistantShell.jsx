@@ -5,8 +5,8 @@ import Welcome from '../../screens/Welcome/Welcome.jsx';
 import Conversation from '../../screens/Conversation/Conversation.jsx';
 import TokenDisplay from '../../screens/TokenDisplay/TokenDisplay.jsx';
 
-const HOSPITAL_ID = 1;
-const KIOSK_ID = 1;
+const HOSPITAL_ID = Number(import.meta.env.VITE_HOSPITAL_ID || 1);
+const KIOSK_ID = Number(import.meta.env.VITE_KIOSK_ID || 1);
 
 // The address a patient's phone can reach the frontend at (used inside the QR code).
 const PUBLIC_BASE_URL = (import.meta.env.VITE_PUBLIC_BASE_URL || window.location.origin).replace(/\/$/, '');

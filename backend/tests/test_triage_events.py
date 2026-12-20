@@ -1,7 +1,15 @@
 import unittest
+from dataclasses import FrozenInstanceError
 
-from triage.events import append_event, project_events, record_state_changes
-from triage.state import state_snapshot
+from triage.events import (
+    ConversationEvent,
+    append_event,
+    make_event,
+    project_conversation_state,
+    project_events,
+    record_state_changes,
+)
+from triage.state import ConversationState, PatientFacts, state_snapshot
 
 
 class TriageEventTests(unittest.TestCase):
@@ -50,6 +58,53 @@ class TriageEventTests(unittest.TestCase):
         details["field"] = "phone"
 
         self.assertEqual(state["events"][0]["data"]["field"], "age")
+
+    def test_typed_event_is_immutable_and_rejects_unknown_types(self):
+        event = make_event("doctor_selected", doctor_id=7)
+        with self.assertRaises(FrozenInstanceError):
+            event.type = "token_issued"
+        with self.assertRaises(TypeError):
+            event.data["doctor_id"] = 9
+        with self.assertRaises(ValueError):
+            ConversationEvent(type="arbitrary_tool_call")
+
+    def test_projection_handles_typed_workflow_events_and_typed_state(self):
+        initial = ConversationState(patient=PatientFacts(name="Synthetic"))
+        events = [
+            make_event("department_recommended", department="Cardiology", icd_code="I20.9"),
+            make_event("doctor_options_presented", options=[{"id": 4, "name": "Dr. Example"}]),
+            make_event("doctor_selected", doctor_id=4),
+            make_event("symptom_fact_added", field="severity", value=7),
+            make_event("token_issued", token_number=12),
+        ]
+
+        projected = project_conversation_state(initial, events)
+
+        self.assertEqual(projected.department, "Cardiology")
+        self.assertEqual(projected.icd_code, "I20.9")
+        self.assertEqual(projected.doctor_options[0].name, "Dr. Example")
+        self.assertEqual(projected.selected_doctor_id, 4)
+        self.assertEqual(projected.symptoms.severity, 7)
+        self.assertEqual(projected.token_number, 12)
+        self.assertEqual(projected.stage, "done")
+        self.assertTrue(projected.patient == PatientFacts(name="Synthetic"))
+
+    def test_typed_state_round_trips_through_dict_adapter(self):
+        legacy = {
+            "patient_data": {"name": "Synthetic", "age": 33, "gender": "other", "phone": "5550001111", "is_existing": True},
+            "symptom_data": {"symptom": "cough", "body_part": "chest", "duration": "two days", "severity": 4, "red_flags": []},
+            "doctor_options": [{"id": 2, "name": "Dr. Example"}],
+            "selected_doctor_id": 2,
+            "stage": "ready_to_finalize",
+            "department": "General Medicine",
+            "hospital_id": 1,
+        }
+
+        typed = ConversationState.from_dict(legacy)
+        self.assertEqual(typed.patient.name, "Synthetic")
+        self.assertEqual(typed.symptoms.duration, "two days")
+        self.assertEqual(typed.doctor_options[0].id, 2)
+        self.assertEqual(typed.to_dict()["patient_data"]["phone"], "5550001111")
 
 
 if __name__ == "__main__":

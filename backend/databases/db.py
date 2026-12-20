@@ -1,13 +1,15 @@
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 import os
-import sys
 from dotenv import load_dotenv
 load_dotenv()
 
 DATABASE_URL = os.getenv('DATABASE_URL')
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL is not configured")
 
-engine = create_engine(DATABASE_URL, echo=True)
+SQL_ECHO = os.getenv("SQL_ECHO", "false").strip().lower() in {"1", "true", "yes", "on"}
+engine = create_engine(DATABASE_URL, echo=SQL_ECHO)
 
 SessionLocal = sessionmaker(
     autocommit=False,
@@ -19,22 +21,16 @@ SessionLocal = sessionmaker(
 class Base(DeclarativeBase):
     pass
 
-print('db base', id(Base))
 
-def init_db():  
-    from . import models
-    try:
-        with engine.begin() as conn:
-            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        print("pgvector extension ready.")
-    except Exception as exc:
-        print(f"pgvector extension unavailable, continuing without it: {exc}")
+def init_db():
+    # Development convenience wrapper: production upgrades run the same
+    # versioned migration runner via `python -m databases.migrate upgrade`.
+    from .migrate import apply_migrations
 
-    Base.metadata.create_all(bind=engine)
-    print("Database tables created successfully.")
-    with engine.connect() as conn:
-        result = conn.execute(text("SELECT current_database(), current_schema()"))
-        print(result.fetchone())
+    with engine.begin() as conn:
+        applied = apply_migrations(conn)
+    print("Applied migrations: " + (", ".join(applied) or "none (already up to date)"))
+
 
 def get_db():
     db = SessionLocal()

@@ -1,10 +1,13 @@
 import os
 import secrets
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
+from config import settings
+from dashboard.audit import record_audit_event
 from databases.db import get_db
 from databases.models import Queue, Triage, Visits
 from doctor.doctors import get_doctor_by_id
@@ -23,12 +26,16 @@ from triage.stages import TriageStage
 router = APIRouter(prefix="/triage", tags=["triage"])
 
 
-def _next_queue_token(db: Session, hospital_id: int) -> int:
+def _next_queue_token(db: Session, hospital_id: int, service_date) -> int:
     if db.bind is not None and db.bind.dialect.name == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": hospital_id})
+        date_key = int(service_date.strftime("%Y%m%d"))
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:hospital_key, :date_key)"),
+            {"hospital_key": hospital_id, "date_key": date_key},
+        )
     last_token = (
         db.query(Queue)
-        .filter(Queue.status == "waiting", Queue.hospital_id == hospital_id)
+        .filter(Queue.hospital_id == hospital_id, Queue.service_date == service_date)
         .order_by(Queue.token_number.desc())
         .with_for_update()
         .first()
@@ -81,7 +88,7 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
     if not state.get("patient_id"):
         raise HTTPException(status_code=400, detail="Patient details are incomplete. Please continue the intake.")
 
-    hospital_id = state.get("hospital_id") or 1
+    hospital_id = state.get("hospital_id") or settings.hospital_id
     doctor = get_doctor_by_id(db, state["selected_doctor_id"], hospital_id=hospital_id)
     if doctor is None:
         raise HTTPException(status_code=400, detail="Selected doctor was not found. Please choose again.")
@@ -107,7 +114,8 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
     db.commit()
     db.refresh(visit)
 
-    next_token = _next_queue_token(db, hospital_id)
+    service_date = datetime.now(timezone.utc).date()
+    next_token = _next_queue_token(db, hospital_id, service_date)
 
     db.add(
         Queue(
@@ -115,11 +123,22 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
             token_number=next_token,
             status="waiting",
             hospital_id=hospital_id,
+            service_date=service_date,
         )
     )
     db.add(Triage(visit_id=visit.id, conversation_json=state["messages"], hospital_id=hospital_id))
     db.commit()
 
+    record_audit_event(
+        db,
+        action="token.issued",
+        hospital_id=hospital_id,
+        actor_type="kiosk",
+        actor_id=state.get("kiosk_id"),
+        resource_type="visit",
+        resource_id=visit.id,
+        details={"doctor_id": doctor.id, "token_number": next_token},
+    )
     delete_session(session_id)
 
     return TriageEndResponse(

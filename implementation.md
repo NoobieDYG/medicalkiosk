@@ -32,7 +32,42 @@ The following foundation work has been completed:
 - Scoped patient lookup, patient creation/update, doctor availability, schedules, and ICD routing by hospital.
 - Added PostgreSQL advisory-lock-based queue token allocation with row locking.
 
-The next implementation priority is database migrations, schema constraints, retention controls, and broader integration tests. The current SQLAlchemy `create_all` path is still suitable only for development; production upgrades need a migration tool.
+Additional Phase 0–2/5 work completed:
+
+- Fixed triage prompt helpers to call the gateway (`_call_llm`) instead of an undefined legacy Gemini helper, and let provider failures reach deterministic fallback.
+- Blocked external embeddings in local-only mode and added deterministic default-department routing fallback.
+- Added fail-closed startup configuration validation, disabled SQL echo by default, and removed legacy `hospital_id or 1` fallbacks in triage code.
+- Applied the configured `HOSPITAL_ID` as the SQLAlchemy model default and validated WebSocket hospital installations.
+- Added tenant-scoped indexes, a unique `(hospital_id, phone)` patient constraint, and service-date-scoped queue token uniqueness with advisory locking by hospital and service date.
+- Added Phase 0 repository foundation files: `README.md`, `.env.example`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/CONFIGURATION.md`, and `docker-compose.yml`.
+- Fixed frontend dashboard imports and made kiosk/hospital/WebSocket endpoints configurable; frontend production build verified.
+- Added unit tests for startup config validation, prompt gateway paths, deterministic emergency detection, and embedding local-only policy.
+
+Database migration, retention, and integration work completed:
+
+- Added a versioned, dependency-free database migration runner in `backend/databases/migrate.py` with `upgrade`, `status`, and `stamp` commands plus a `schema_migrations` history table.
+- Added immutable baseline migration `0001_baseline.py` and hardening migration `0002_tenant_and_queue_hardening.py` covering tenant indexes, unique `(hospital_id, phone)` patients, `queue.service_date`, unique `(hospital_id, service_date, token_number)` queue tokens, and backfill for existing rows.
+- Replaced development `Base.metadata.create_all` initialization with the migration runner; legacy development databases can be stamped at revision `0001` and upgraded.
+- Added configurable retention settings (`RETENTION_CONVERSATION_DAYS`, `RETENTION_INTAKE_SUMMARY_DAYS`) and dry-run-by-default cleanup CLI `python -m databases.retention` that purges old conversation rows and redacts completed-visit intake summaries.
+- Updated configuration reference, README, and contributing guidance for migrations, legacy stamping, and retention operations.
+- Added migration tests (fresh apply, idempotency, tenant/queue uniqueness, legacy stamping), retention tests (dry-run, apply, disabled categories), and full intake-flow integration tests (deterministic onboarding through token issuance with sequential service-day tokens and pre-LLM emergency escalation).
+- Verified the backend suite with all 40 tests passing in a dependency-complete Python environment; frontend production build also passes.
+
+Typed events, authorization, audit, and log-redaction work completed:
+
+- Added immutable typed `ConversationEvent` objects with an allowlisted event catalog, deep-copied mapping-proxy payloads, and serialization adapters (`backend/triage/events.py`).
+- Added frozen typed state models (`PatientFacts`, `SymptomFacts`, `DoctorOption`, `ConversationState`) and dict/typed projection helpers (`backend/triage/state.py`, `project_conversation_state`); existing orchestration continues through the documented dict adapter.
+- Expanded event projection to cover corrections, department recommendations, doctor option presentation/selection, token issuance, emergency escalation, and session abandonment.
+- Added migration `0003_roles_and_audit_logs.py` introducing `doctors.role` (default `doctor`) and the `audit_logs` table/indexes, plus corresponding models.
+- Added staff roles (`doctor`, `receptionist`, `hospital_admin`, `security_auditor`), role and hospital claims in short-lived JWTs (`JWT_EXPIRY_MINUTES`, default 60; `JWT_SECRET` minimum 32 chars), and `require_roles` dependency enforcement across dashboard routes.
+- Scoped visit/token access by role and hospital; auditors/receptionists/admins receive hospital-scoped read access while doctors remain limited to their own visits; slip editing/completion is limited to doctors and hospital admins.
+- Added failed-login rate limiting/lockout (`LOGIN_MAX_ATTEMPTS`, `LOGIN_LOCKOUT_SECONDS`, HTTP 429 with `Retry-After`); the limiter is in-process and documented as requiring a shared Redis-backed store for multi-worker deployments.
+- Added audit logging (`backend/dashboard/audit.py`) with PHI-key filtering for login success/failure, profile/password changes, visit reads, slip updates, visit completion, public slip reads, and kiosk token issuance.
+- Extended retention cleanup to purge old `audit_logs` via `RETENTION_AUDIT_DAYS`.
+- Added startup-installed log redaction (`backend/log_redaction.py`) that filters phone numbers, emails, bearer tokens, secrets, and JSON PHI fields from log messages, arguments, and exception tracebacks.
+- Added tests for typed events/state, role/JWT/rate-limit/login/audit behavior, log redaction, and updated migration/retention/integration coverage. All 54 backend tests pass and the frontend production build passes.
+
+The next implementation priorities are versioned `/api/v1` contracts and frontend protocol updates, structured request/correlation-ID logging and metrics, refresh-token rotation plus a shared Redis-backed login limiter, and end-to-end HTTP/WebSocket integration tests against real PostgreSQL and Redis.
 
 ## 1. Product Boundary
 

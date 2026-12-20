@@ -48,13 +48,23 @@ FINALIZE_WORDS = ("confirm", "book", "token", "done", "yes", "okay", "ok", "go a
 URGENT_PATTERNS = (
     "can't breathe",
     "cannot breathe",
+    "can not breathe",
+    "difficulty breathing",
+    "trouble breathing",
     "chest pain",
     "fainted",
     "fainting",
+    "passed out",
+    "unconscious",
     "heavy bleeding",
+    "severe bleeding",
     "stroke",
     "slurred speech",
+    "speech is slurred",
     "face drooping",
+    "face is drooping",
+    "numbness on one side",
+    "weakness on one side",
     "severe allergic",
 )
 
@@ -129,6 +139,12 @@ def compact_state_snapshot(state: dict) -> dict:
         "ready_to_finalize": bool(state.get("selected_doctor_id") and state.get("patient_id")),
         "recent_messages": state.get("messages", [])[-6:],
     }
+
+
+def detect_emergency(message: str) -> bool:
+    """Deterministic red-flag check that runs before any LLM analysis."""
+    lower = message.lower()
+    return any(pattern in lower for pattern in URGENT_PATTERNS)
 
 
 def normalize_phone(raw: str | None) -> str | None:
@@ -232,7 +248,7 @@ def fallback_turn_analysis(message: str, state: dict) -> dict:
 
     analysis["wants_doctor_change"] = any(word in lower for word in CHANGE_WORDS) and "doctor" in lower
     analysis["wants_finalize"] = any(word in lower for word in FINALIZE_WORDS)
-    analysis["needs_urgent_attention"] = any(pattern in lower for pattern in URGENT_PATTERNS)
+    analysis["needs_urgent_attention"] = detect_emergency(lower)
 
     if "?" in text or lower.startswith(QUESTION_STARTERS):
         analysis["question"] = text

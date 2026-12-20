@@ -5,9 +5,11 @@ from sqlalchemy.orm import Session
 from doctor.doctors import get_available_doctors_by_department
 from patient.patients import create_patient, get_patient_by_phone, update_patient_details
 from routing.icd_routing import map_symptom_to_department
+from config import settings
 from triage.agent import (
     TriageTurnResult,
     answer_question,
+    detect_emergency,
     normalize_phone,
     resolve_doctor_choice,
     understand_turn,
@@ -210,7 +212,7 @@ def _maybe_create_patient(db: Session, state: dict) -> bool:
         age=int(patient_data["age"]),
         gender=patient_data["gender"],
         phone=patient_data["phone"],
-        hospital_id=state.get("hospital_id") or 1,
+        hospital_id=state.get("hospital_id") or settings.hospital_id,
     )
     _set_patient_from_record(state, patient)
     state["patient_data"]["is_existing"] = False
@@ -278,10 +280,31 @@ def _select_doctor(state: dict, doctor: dict) -> TriageTurnResult:
     )
 
 
+EMERGENCY_REPLY = (
+    "Some of what you described may need urgent attention. "
+    "This kiosk cannot assess emergencies. Please alert the nearest hospital staff member immediately. "
+    "A staff member needs to help you before normal kiosk routing can continue."
+)
+
+
+def _escalate_emergency(state: dict, before: dict) -> TriageTurnResult:
+    append_event(state, "urgent_indicator_detected")
+    append_event(state, "staff_escalation_requested")
+    state["stage"] = TriageStage.EMERGENCY_ESCALATION.value
+    record_state_changes(state, before, state_snapshot(state))
+    return TriageTurnResult(reply=EMERGENCY_REPLY)
+
+
 def process_turn(db: Session, state: dict, user_message: str) -> TriageTurnResult:
     ensure_triage_state(state)
     before = state_snapshot(state)
     append_event(state, "patient_message_received", message_length=len(user_message))
+
+    if state.get("stage") == TriageStage.EMERGENCY_ESCALATION.value:
+        return TriageTurnResult(reply=EMERGENCY_REPLY)
+    if detect_emergency(user_message):
+        return _escalate_emergency(state, before)
+
     analysis = understand_turn(user_message, state)
 
     _apply_patient_updates(db, state, analysis.get("patient_updates") or {})
@@ -302,17 +325,7 @@ def process_turn(db: Session, state: dict, user_message: str) -> TriageTurnResul
     doctor_choice = resolve_doctor_choice(analysis, user_message, state.get("doctor_options"))
 
     if analysis.get("needs_urgent_attention"):
-        append_event(state, "urgent_indicator_detected")
-        state["stage"] = TriageStage.COLLECTING_SYMPTOMS.value
-        result = TriageTurnResult(
-            reply=(
-                "Some of what you described may need urgent attention. "
-                "Please ask the nearest staff member for immediate help. "
-                "I can continue the kiosk intake if you are safe to do so."
-            )
-        )
-        record_state_changes(state, before, state_snapshot(state))
-        return result
+        return _escalate_emergency(state, before)
 
     if analysis.get("wants_doctor_change"):
         state["selected_doctor_id"] = None
