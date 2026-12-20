@@ -37,6 +37,7 @@ Production deployments should:
 - terminate TLS for HTTPS and secure WebSocket connections;
 - deny outbound network egress except explicitly approved services;
 - keep PostgreSQL, Redis, model files, and backups on encrypted hospital-controlled storage;
-- avoid enabling `SQL_ECHO` or verbose prompt/response logging.
+- avoid enabling `SQL_ECHO` or verbose prompt/response logging;
+- pin local speech models with `PIPER_MODEL_SHA256`/`WHISPER_MODEL_SIZE` and keep `docs/OPERATIONS.md` incident-response and backup procedures current.
 
 This repository does not yet provide a complete production-hardening baseline. See `implementation.md` Sections 12–14 for known gaps.

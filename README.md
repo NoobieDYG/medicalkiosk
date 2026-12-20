@@ -36,17 +36,19 @@ The primary deployment target is a **single-hospital installation** with one con
 
 | Path | Responsibility |
 | --- | --- |
-| `backend/app/main.py` | FastAPI app, CORS, router registration, startup configuration validation |
+| `backend/app/main.py` | FastAPI app, CORS, versioned router registration, startup configuration validation |
+| `backend/app/observability.py` | Request/correlation ID middleware, structured request logging, `/health`, `/ready`, `/metrics` |
 | `backend/config.py` | Centralized environment settings and fail-closed validation |
 | `backend/llm/` | Provider-neutral LLM gateway, policies, Ollama/Gemini adapters |
-| `backend/triage/` | Conversation orchestration, prompts, actions, events, sessions, HTTP/WebSocket routes, voice |
+| `backend/triage/` | Conversation orchestration, prompts, actions, events, sessions, versioned HTTP/WebSocket routes (`protocol.py`), voice |
 | `backend/patient/`, `backend/doctor/`, `backend/routing/` | Hospital-scoped patient/doctor operations and department routing |
 | `backend/databases/` | SQLAlchemy models and database/Redis clients |
-| `backend/dashboard/` | Doctor authentication, visit/token APIs, slips |
+| `backend/dashboard/` | Doctor authentication, rotating refresh tokens, visit/token APIs, slips |
 | `backend/tests/` | Backend unit tests |
 | `frontend/kiosk-react-porj/` | React kiosk UI and doctor dashboard |
 | `implementation.md` | Implementation plan, phase status, and remaining work |
-| `docs/CONFIGURATION.md` | Reference for every environment variable |
+| `docs/CONFIGURATION.md` | Reference for every environment variable, observability endpoints, and API versioning |
+| `docs/OPERATIONS.md` | Deployment profiles, backups/restore, model pinning/rollback, config export, incident response runbook |
 
 ## Supported versions
 
@@ -82,6 +84,14 @@ poetry run uvicorn app.main:app --reload --port 8000
 
 (`python -m databases.init_db` is a development convenience wrapper that runs the same migrations.)
 
+Create a checksummed backup (see `docs/OPERATIONS.md` for restore tests):
+
+```bash
+cd backend
+poetry run python -m databases.backup backup --output-dir backups
+poetry run python -m databases.backup verify backups/<file>
+```
+
 Run retention cleanup as a dry run, then apply when ready:
 
 ```bash
@@ -104,6 +114,14 @@ Run the backend tests:
 cd backend
 poetry run python -m unittest discover -s tests -p "test_*.py"
 ```
+
+## API and frontend contract
+
+- Kiosk and dashboard APIs are versioned under `/api/v1`. JSON responses and WebSocket frames carry `"api_version": "v1"`.
+- The kiosk connects to `WS .../api/v1/triage/ws/kiosk/{hospital_id}/{kiosk_id}` and shows a visible text fallback next to voice, with a prominent emergency screen when `emergency_escalation` is received.
+- Dashboard staff sessions use short-lived bearer access tokens plus rotating refresh tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout`).
+- Operational checks: `GET /health` (liveness + component details), `GET /ready` (503 when database/Redis/model provider is unavailable), `GET /metrics` (Prometheus text, no PHI labels).
+- Every response includes `X-Request-ID` / `X-Correlation-ID`; structured request logs contain only method, route template, status, latency, and IDs.
 
 Build the frontend:
 

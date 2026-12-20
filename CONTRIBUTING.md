@@ -11,6 +11,7 @@
 ## Coding guidelines
 
 - Keep triage code depending on the gateway in `backend/llm/`, never a provider SDK directly.
+- Keep public endpoints under `/api/v1` and add new JSON response fields via `backend/triage/protocol.py` with `api_version`; never log query strings, bodies, prompts, or patient identifiers (use the request/correlation ID middleware in `backend/app/observability.py`).
 - Validate all LLM output before applying it to conversation state.
 - Scope patient, doctor, visit, queue, and triage queries by `hospital_id`.
 - Keep emergency rules and high-impact checks deterministic and local.
@@ -51,6 +52,8 @@ Add or update tests for:
 - Include tenant constraints and indexes when adding hospital-scoped tables or queries.
 - Never rewrite or delete conversation history to implement a correction; append a correction event instead.
 - Retention cleanup (`python -m databases.retention`) is dry-run by default; only run `--apply` through an explicit scheduled operational job.
+- Backups (`python -m databases.backup`) must keep checksum manifests; add a restore test when changing schema or backup/restore code.
+- Run the clinical-safety evaluation fixture (`python -m unittest tests.test_clinical_safety_eval`) when changing prompts, fallback parsing, or emergency rules.
 
 ## Documentation
 
