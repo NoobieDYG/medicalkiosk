@@ -17,3 +17,16 @@ export function resolveMascotState(state) {
 export function mascotAriaLabel(state) {
   return ARIA_LABELS[resolveMascotState(state)];
 }
+
+// Short status text shown next to the stage label so listening/processing
+// is visible as text, not only through the mascot animation.
+const STATUS_LABELS = {
+  idle: 'Ready',
+  listening: 'Listening…',
+  processing: 'Processing…',
+  talking: 'Speaking…',
+};
+
+export function mascotStatusLabel(state) {
+  return STATUS_LABELS[resolveMascotState(state)];
+}

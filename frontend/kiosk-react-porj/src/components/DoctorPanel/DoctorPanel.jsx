@@ -18,8 +18,8 @@ export default function DoctorPanel({ items, onSelect }) {
       <div className="doctor-panel__list">
         {items.map((doctor, i) => (
           <DoctorCard
-            key={doctor.id}
-            doctor={doctor}
+            key={doctor?.id ?? i}
+            doctor={doctor || {}}
             index={i + 1}
             onSelect={onSelect}
           />

@@ -125,7 +125,7 @@ export class TtsPlayer {
 
   async _playNext() {
     const next = this.queue.shift();
-    if (!next) {
+    if (!next || !this.audioContext) {
       this.playing = false;
       return;
     }
@@ -133,6 +133,10 @@ export class TtsPlayer {
 
     try {
       const audioBuffer = await this.audioContext.decodeAudioData(next.slice(0));
+      if (!this.audioContext) {
+        this.playing = false;
+        return;
+      }
       const source = this.audioContext.createBufferSource();
       source.buffer = audioBuffer;
       source.connect(this.audioContext.destination);
@@ -145,5 +149,12 @@ export class TtsPlayer {
 
   clear() {
     this.queue = [];
+  }
+
+  close() {
+    this.queue = [];
+    const ctx = this.audioContext;
+    this.audioContext = null;
+    ctx?.close?.();
   }
 }

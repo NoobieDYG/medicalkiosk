@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   apiFetch,
-  clearToken,
+  clearTokens,
   getStoredToken,
   setUnauthorizedHandler,
-  storeToken,
+  storeTokens,
 } from './doctorApi.js';
 
 const AuthContext = createContext(null);
@@ -14,7 +14,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(Boolean(getStoredToken()));
 
   const logout = useCallback(() => {
-    clearToken();
+    clearTokens();
     setDoctor(null);
   }, []);
 
@@ -22,7 +22,9 @@ export function AuthProvider({ children }) {
     setUnauthorizedHandler(logout);
     if (!getStoredToken()) return;
     apiFetch('/doctor/me')
-      .then(setDoctor)
+      .then((data) => {
+        if (data) setDoctor(data);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [logout]);
@@ -33,7 +35,7 @@ export function AuthProvider({ children }) {
       body: { email, password },
       auth: false,
     });
-    storeToken(data.access_token);
+    storeTokens(data);
     setDoctor(data.doctor);
   };
 
