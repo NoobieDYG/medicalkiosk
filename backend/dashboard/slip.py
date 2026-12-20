@@ -27,10 +27,15 @@ def get_owned_visit(db: Session, visit_id: int, doctor: Doctors) -> Visits:
 
 
 def build_slip(db: Session, visit: Visits) -> dict:
-
     patient = db.get(Patients, visit.patient_id)
+    if patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found")
     doctor = db.get(Doctors, visit.doctor_id)
-    queue = db.query(Queue).filter(Queue.visit_id == visit.id).first()
+    queue = (
+        db.query(Queue)
+        .filter(Queue.visit_id == visit.id, Queue.hospital_id == visit.hospital_id)
+        .first()
+    )
 
     return {
         "clinic": {
@@ -46,8 +51,8 @@ def build_slip(db: Session, visit: Visits) -> dict:
             "gender": patient.gender,
         },
         "doctor": {
-            "name": doctor.name,
-            "department": doctor.department,
+            "name": doctor.name if doctor else "",
+            "department": doctor.department if doctor else visit.department,
         },
         "diagnosis": visit.diagnosis,
         "follow_ups": visit.follow_ups,

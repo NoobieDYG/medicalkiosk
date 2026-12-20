@@ -43,6 +43,21 @@ def verify_session_token(token: str, session_id: str, hospital_id: int | None = 
     return payload
 
 
+def verify_ws_origin(origin: str | None) -> None:
+    """Reject browser WebSocket handshakes from origins outside CORS_ORIGINS.
+
+    Non-browser clients that omit Origin are still subject to kiosk/session
+    authorization, which is checked separately.
+    """
+    if not origin:
+        return
+    from config import settings
+
+    allowed = {item.rstrip("/") for item in settings.cors_origins}
+    if origin.rstrip("/") not in allowed:
+        raise SessionAuthorizationError("WebSocket origin is not allowed")
+
+
 def verify_kiosk_secret(provided: str | None) -> None:
     expected = os.getenv("KIOSK_SHARED_SECRET")
     if not expected:

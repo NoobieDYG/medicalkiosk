@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 import uuid
 
@@ -6,6 +7,8 @@ from redis.exceptions import RedisError
 
 from databases.redis_client import redis_client
 from config import settings
+
+logger = logging.getLogger(__name__)
 
 SESSION_TTL_SECONDS = 1800
 SESSION_KEY_PREFIX = "triage_session:"
@@ -69,6 +72,7 @@ def get_session(session_id: str):
             return json.loads(raw)
     except RedisError:
         _redis_available = False
+        logger.warning("Redis unavailable; falling back to in-process triage sessions")
     return _get_memory_session(session_id)
 
 
@@ -83,6 +87,7 @@ def save_session(session_id: str, state: dict) -> None:
         _memory_sessions.pop(session_id, None)
     except RedisError:
         _redis_available = False
+        logger.warning("Redis unavailable; storing triage session in process memory")
         _memory_sessions[session_id] = (time.monotonic() + SESSION_TTL_SECONDS, state)
 
 

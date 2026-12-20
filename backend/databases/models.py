@@ -27,7 +27,7 @@ class Patients(Base):
 
 
 class Doctors(Base):
-    __tablename__ = "doctors"
+    __tablename__ = 'doctors'
     __table_args__ = (
         Index("ix_doctors_hospital_department", "hospital_id", "department"),
     )
@@ -43,7 +43,7 @@ class Doctors(Base):
     role = Column(String, nullable=False, default="doctor")
 
 class DoctorSchedules(Base):
-    __tablename__ = "doctor_schedules"
+    __tablename__ = 'doctor_schedules'
     __table_args__ = (
         Index("ix_doctor_schedules_hospital_doctor", "hospital_id", "doctor_id"),
     )
@@ -57,7 +57,7 @@ class DoctorSchedules(Base):
 
 
 class Visits(Base):
-    __tablename__ = "visits"
+    __tablename__ = 'visits'
     __table_args__ = (
         Index("ix_visits_hospital_doctor", "hospital_id", "doctor_id"),
         Index("ix_visits_hospital_patient", "hospital_id", "patient_id"),
@@ -82,7 +82,7 @@ class Visits(Base):
 
 
 class Queue(Base):
-    __tablename__ = "queue"
+    __tablename__ = 'queue'
     __table_args__ = (
         UniqueConstraint(
             "hospital_id",
@@ -103,7 +103,7 @@ class Queue(Base):
 
 
 class Triage(Base):
-    __tablename__ = "triage"
+    __tablename__ = 'triage'
     __table_args__ = (
         Index("ix_triage_hospital_visit", "hospital_id", "visit_id"),
     )
@@ -116,7 +116,7 @@ class Triage(Base):
 
 
 class ICDCodes(Base):
-    __tablename__ = "icd_codes"
+    __tablename__ = 'icd_codes'
     __table_args__ = (
         Index("ix_icd_codes_hospital_code", "hospital_id", "code"),
     )
@@ -130,7 +130,7 @@ class ICDCodes(Base):
 
 
 class AuditLog(Base):
-    __tablename__ = "audit_logs"
+    __tablename__ = 'audit_logs'
     __table_args__ = (
         Index("ix_audit_logs_hospital_created", "hospital_id", "created_at"),
         Index("ix_audit_logs_actor", "actor_type", "actor_id"),
@@ -147,3 +147,19 @@ class AuditLog(Base):
     details = Column(JSON, nullable=True)
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.datetime.now(datetime.UTC))
 
+
+
+class RefreshToken(Base):
+    __tablename__ = 'refresh_tokens'
+    __table_args__ = (
+        Index("ix_refresh_tokens_doctor", "doctor_id"),
+        Index("ix_refresh_tokens_token_hash", "token_hash"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    doctor_id = Column(Integer, ForeignKey("doctors.id"), nullable=False)
+    token_hash = Column(String, nullable=False, unique=True)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    replaced_by_hash = Column(String, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.datetime.now(datetime.UTC))

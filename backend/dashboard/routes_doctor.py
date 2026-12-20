@@ -1,4 +1,6 @@
 import datetime
+import hashlib
+import secrets
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from config import settings
 from databases.db import get_db
-from databases.models import Doctors, Patients, Queue, Visits
+from databases.models import Doctors, Patients, Queue, RefreshToken, Visits
+from triage.protocol import API_PREFIX
 from .audit import record_audit_event
 from .auth import (
     ROLE_DOCTOR,
@@ -24,15 +27,21 @@ from .auth import (
 )
 from .slip import build_slip, get_owned_visit
 
-auth_router = APIRouter(prefix="/auth", tags=["auth"])
-doctor_router = APIRouter(prefix="/doctor", tags=["doctor"])
-
-
+auth_router = APIRouter(prefix=f"{API_PREFIX}/auth", tags=["auth"])
+doctor_router = APIRouter(prefix=f"{API_PREFIX}/doctor", tags=["doctor"])
 
 
 class LoginRequest(BaseModel):
-    email: str
+    email: str = Field(max_length=254)
     password: str = Field(max_length=72)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=512)
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: str | None = Field(default=None, max_length=512)
 
 
 class ProfileUpdate(BaseModel):
@@ -59,6 +68,55 @@ def doctor_to_dict(doctor: Doctors) -> dict:
         "phone": doctor.phone,
         "email": doctor.email,
         "role": getattr(doctor, "role", None) or ROLE_DOCTOR,
+    }
+
+
+def _hash_refresh_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _refresh_token_expiry_days() -> int:
+    return max(1, int(getattr(settings, "refresh_token_expiry_days", 14)))
+
+
+def _issue_refresh_token(db: Session, doctor: Doctors) -> tuple[str, RefreshToken]:
+    raw_token = secrets.token_urlsafe(48)
+    expires_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=_refresh_token_expiry_days())
+    row = RefreshToken(
+        doctor_id=doctor.id,
+        token_hash=_hash_refresh_token(raw_token),
+        expires_at=expires_at,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return raw_token, row
+
+
+def _revoke_all_refresh_tokens(db: Session, doctor_id: int) -> None:
+    now = datetime.datetime.now(datetime.UTC)
+    rows = (
+        db.query(RefreshToken)
+        .filter(RefreshToken.doctor_id == doctor_id, RefreshToken.revoked_at.is_(None))
+        .all()
+    )
+    for row in rows:
+        row.revoked_at = now
+    if rows:
+        db.commit()
+
+
+def _token_pair(doctor: Doctors, refresh_token: str) -> dict:
+    return {
+        "access_token": create_access_token(
+            doctor.id,
+            role=getattr(doctor, "role", None) or ROLE_DOCTOR,
+            hospital_id=doctor.hospital_id,
+        ),
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "expires_in": settings.jwt_expiry_minutes * 60,
+        "doctor": doctor_to_dict(doctor),
     }
 
 
@@ -103,6 +161,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     login_limiter.clear(email_key)
+    raw_refresh, _row = _issue_refresh_token(db, doctor)
     record_audit_event(
         db,
         action="auth.login_succeeded",
@@ -111,15 +170,88 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
         actor_id=doctor.id,
         resource_type="auth",
     )
-    return {
-        "access_token": create_access_token(
-            doctor.id,
-            role=getattr(doctor, "role", None) or ROLE_DOCTOR,
-            hospital_id=doctor.hospital_id,
-        ),
-        "token_type": "bearer",
-        "doctor": doctor_to_dict(doctor),
-    }
+    return _token_pair(doctor, raw_refresh)
+
+
+@auth_router.post("/refresh")
+def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
+    token_hash = _hash_refresh_token(body.refresh_token)
+    now = datetime.datetime.now(datetime.UTC)
+    row = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
+
+    def _invalid() -> HTTPException:
+        return HTTPException(
+            status_code=401,
+            detail="Refresh token is invalid or expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if row is None:
+        raise _invalid()
+
+    expires_at = row.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=datetime.UTC)
+
+    if row.revoked_at is not None:
+        # A rotated token being presented again indicates possible theft:
+        # revoke every active session for the staff member.
+        if row.replaced_by_hash:
+            _revoke_all_refresh_tokens(db, row.doctor_id)
+            reuse_doctor = db.get(Doctors, row.doctor_id)
+            record_audit_event(
+                db,
+                action="auth.refresh_reuse_detected",
+                hospital_id=reuse_doctor.hospital_id if reuse_doctor is not None else settings.hospital_id,
+                actor_type="staff",
+                actor_id=row.doctor_id,
+                resource_type="auth",
+            )
+        raise _invalid()
+
+    if expires_at <= now:
+        row.revoked_at = now
+        db.commit()
+        raise _invalid()
+
+    doctor = db.get(Doctors, row.doctor_id)
+    if doctor is None:
+        row.revoked_at = now
+        db.commit()
+        raise _invalid()
+
+    new_raw = secrets.token_urlsafe(48)
+    new_hash = _hash_refresh_token(new_raw)
+    row.revoked_at = now
+    row.replaced_by_hash = new_hash
+    db.add(
+        RefreshToken(
+            doctor_id=doctor.id,
+            token_hash=new_hash,
+            expires_at=now + datetime.timedelta(days=_refresh_token_expiry_days()),
+        )
+    )
+    db.commit()
+    record_audit_event(
+        db,
+        action="auth.token_refreshed",
+        hospital_id=doctor.hospital_id,
+        actor_type="staff",
+        actor_id=doctor.id,
+        resource_type="auth",
+    )
+    return _token_pair(doctor, new_raw)
+
+
+@auth_router.post("/logout")
+def logout(body: LogoutRequest | None = None, db: Session = Depends(get_db)):
+    raw = body.refresh_token if body is not None else None
+    if raw:
+        row = db.query(RefreshToken).filter(RefreshToken.token_hash == _hash_refresh_token(raw)).first()
+        if row is not None and row.revoked_at is None:
+            row.revoked_at = datetime.datetime.now(datetime.UTC)
+            db.commit()
+    return {"ok": True}
 
 
 # ---------- profile ----------
@@ -165,6 +297,7 @@ def change_password(
         raise HTTPException(status_code=400, detail="Old password is incorrect")
     doctor.password_hash = hash_password(body.new_password)
     db.commit()
+    _revoke_all_refresh_tokens(db, doctor.id)
     record_audit_event(
         db,
         action="auth.password_changed",

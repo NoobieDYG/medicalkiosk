@@ -43,6 +43,10 @@ class Settings:
     jwt_expiry_minutes: int = 60
     login_max_attempts: int = 5
     login_lockout_seconds: int = 900
+    refresh_token_expiry_days: int = 14
+    login_redis_limit: bool = True
+    piper_model_sha256: str | None = None
+    whisper_model_size: str = "base"
 
 
 class ConfigurationError(RuntimeError):
@@ -59,9 +63,9 @@ def load_settings() -> Settings:
     return Settings(
         database_url=os.getenv("DATABASE_URL"),
         redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
-        jwt_secret=os.getenv("JWT_SECRET"),
+        jwt_secret=os.getenv("JWT_SECRET") or os.getenv("SESSION_SECRET"),
         kiosk_shared_secret=os.getenv("KIOSK_SHARED_SECRET"),
-        session_secret=os.getenv("SESSION_SECRET"),
+        session_secret=os.getenv("SESSION_SECRET") or None,
         require_kiosk_auth=_bool("REQUIRE_KIOSK_AUTH", False),
         local_only_llm=_bool("LLM_LOCAL_ONLY", True),
         cors_origins=origins,
@@ -73,6 +77,10 @@ def load_settings() -> Settings:
         jwt_expiry_minutes=_non_negative_int("JWT_EXPIRY_MINUTES", 60),
         login_max_attempts=_non_negative_int("LOGIN_MAX_ATTEMPTS", 5),
         login_lockout_seconds=_non_negative_int("LOGIN_LOCKOUT_SECONDS", 900),
+        refresh_token_expiry_days=_non_negative_int("REFRESH_TOKEN_EXPIRY_DAYS", 14),
+        login_redis_limit=_bool("LOGIN_REDIS_LIMIT", True),
+        piper_model_sha256=os.getenv("PIPER_MODEL_SHA256") or None,
+        whisper_model_size=os.getenv("WHISPER_MODEL_SIZE", "base").strip() or "base",
     )
 
 
@@ -106,12 +114,20 @@ def validate_settings(current: Settings | None = None) -> Settings:
         problems.append("LOGIN_MAX_ATTEMPTS must be a positive integer")
     if current.login_lockout_seconds < 1:
         problems.append("LOGIN_LOCKOUT_SECONDS must be a positive integer")
+    if current.refresh_token_expiry_days < 1:
+        problems.append("REFRESH_TOKEN_EXPIRY_DAYS must be a positive integer")
+    if current.piper_model_sha256 is not None and len(current.piper_model_sha256) != 64:
+        problems.append("PIPER_MODEL_SHA256 must be a 64-character hex digest when configured")
+    if not current.whisper_model_size:
+        problems.append("WHISPER_MODEL_SIZE must not be empty")
     if not current.cors_origins:
         problems.append("CORS_ORIGINS must contain at least one origin")
     if not current.jwt_secret:
         problems.append("JWT_SECRET is required for doctor dashboard authentication")
     elif len(current.jwt_secret) < 32:
         problems.append("JWT_SECRET must be at least 32 characters")
+    if current.session_secret is not None and len(current.session_secret) < 32:
+        problems.append("SESSION_SECRET must be at least 32 characters when configured")
     if current.require_kiosk_auth and not current.kiosk_shared_secret:
         problems.append("KIOSK_SHARED_SECRET is required when REQUIRE_KIOSK_AUTH is enabled")
 

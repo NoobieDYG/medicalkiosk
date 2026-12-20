@@ -3,10 +3,11 @@ from sqlalchemy.orm import Session
 
 from databases.db import get_db
 from databases.models import Visits
+from triage.protocol import API_PREFIX
 from .audit import record_audit_event
 from .slip import build_slip
 
-slip_router = APIRouter(tags=["slip"])
+slip_router = APIRouter(prefix=API_PREFIX, tags=["slip"])
 
 
 @slip_router.get("/slip/{slip_id}")

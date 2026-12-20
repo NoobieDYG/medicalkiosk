@@ -12,7 +12,9 @@ from databases.db import get_db
 from databases.models import Queue, Triage, Visits
 from doctor.doctors import get_doctor_by_id
 from triage.logic import build_triage_impression, process_message
+from triage.protocol import API_PREFIX, API_VERSION, metrics
 from triage.schemas import (
+    SessionEndedResponse,
     TriageEndRequest,
     TriageEndResponse,
     TriageMessageRequest,
@@ -23,7 +25,8 @@ from triage.session import create_session, delete_session, get_session, save_ses
 from triage.security import SessionAuthorizationError, create_session_token, verify_kiosk_secret, verify_session_token
 from triage.stages import TriageStage
 
-router = APIRouter(prefix="/triage", tags=["triage"])
+TRIAGE_PREFIX = f"{API_PREFIX}/triage"
+router = APIRouter(prefix=TRIAGE_PREFIX, tags=["triage"])
 
 
 def _next_queue_token(db: Session, hospital_id: int, service_date) -> int:
@@ -43,17 +46,30 @@ def _next_queue_token(db: Session, hospital_id: int, service_date) -> int:
     return (last_token.token_number + 1) if last_token else 1
 
 
-@router.post("/start", response_model=TriageStartResponse)
-def start_triage(x_kiosk_secret: str | None = Header(default=None)):
+def _verify_session(payload, state: dict) -> None:
+    if os.getenv("SESSION_SECRET"):
+        try:
+            verify_session_token(
+                payload.session_token or "",
+                payload.session_id,
+                state.get("hospital_id"),
+                state.get("kiosk_id"),
+            )
+        except SessionAuthorizationError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+def start_triage_impl(x_kiosk_secret: str | None = None) -> TriageStartResponse:
     try:
         verify_kiosk_secret(x_kiosk_secret)
     except SessionAuthorizationError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    session_id = create_session()
+    session_id = create_session(hospital_id=settings.hospital_id)
     session_token = None
     if os.getenv("SESSION_SECRET"):
-        session_token = create_session_token(session_id, None, None)
+        session_token = create_session_token(session_id, settings.hospital_id, None)
     return TriageStartResponse(
+        api_version=API_VERSION,
         session_id=session_id,
         session_token=session_token,
         reply="Hi, I'm here to help. What's bothering you today?",
@@ -61,27 +77,40 @@ def start_triage(x_kiosk_secret: str | None = Header(default=None)):
     )
 
 
-@router.post("/message", response_model=TriageMessageResponse)
-def send_message(payload: TriageMessageRequest, db: Session = Depends(get_db)):
+def send_message_impl(payload: TriageMessageRequest, db: Session) -> TriageMessageResponse:
     state = get_session(payload.session_id)
     if state is None:
-        raise HTTPException(status_code=404, detail="Session expired or not found. Call /triage/start again.")
-    if os.getenv("SESSION_SECRET"):
-        try:
-            verify_session_token(payload.session_token or "", payload.session_id, state.get("hospital_id"), state.get("kiosk_id"))
-        except SessionAuthorizationError as exc:
-            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=404,
+            detail=f"Session expired or not found. Call {TRIAGE_PREFIX}/start again.",
+        )
+    _verify_session(payload, state)
 
     state["messages"].append({"role": "patient", "text": payload.message})
     reply, doctor_options = process_message(db, state, payload.message)
     state["messages"].append({"role": "assistant", "text": reply})
     save_session(payload.session_id, state)
 
-    return TriageMessageResponse(reply=reply, stage=state["stage"], doctor_options=doctor_options)
+    stage = state["stage"]
+    return TriageMessageResponse(
+        api_version=API_VERSION,
+        reply=reply,
+        stage=stage,
+        doctor_options=doctor_options,
+        emergency=stage == TriageStage.EMERGENCY_ESCALATION.value,
+        staff_handoff=stage == TriageStage.EMERGENCY_ESCALATION.value,
+    )
+
+
+def end_session_impl(payload: TriageEndRequest) -> SessionEndedResponse:
+    state = get_session(payload.session_id)
+    if state is not None:
+        _verify_session(payload, state)
+        delete_session(payload.session_id)
+    return SessionEndedResponse(api_version=API_VERSION, session_id=payload.session_id, closed=True)
 
 
 def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndResponse:
-
     if state["stage"] != TriageStage.READY_TO_FINALIZE.value:
         raise HTTPException(status_code=400, detail="Triage is not finished yet - doctor has not been confirmed.")
 
@@ -129,6 +158,8 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
     db.add(Triage(visit_id=visit.id, conversation_json=state["messages"], hospital_id=hospital_id))
     db.commit()
 
+    metrics.record_token_issued()
+    metrics.record_session_completed()
     record_audit_event(
         db,
         action="token.issued",
@@ -142,6 +173,7 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
     delete_session(session_id)
 
     return TriageEndResponse(
+        api_version=API_VERSION,
         token_number=next_token,
         doctor_name=doctor.name,
         department=state["department"],
@@ -150,15 +182,32 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
     )
 
 
-@router.post("/end", response_model=TriageEndResponse)
-def end_triage(payload: TriageEndRequest, db: Session = Depends(get_db)):
+def end_triage_impl(payload: TriageEndRequest, db: Session) -> TriageEndResponse:
     state = get_session(payload.session_id)
     if state is None:
-        raise HTTPException(status_code=404, detail="Session expired or not found.")
-    if os.getenv("SESSION_SECRET"):
-        try:
-            verify_session_token(payload.session_token or "", payload.session_id, state.get("hospital_id"), state.get("kiosk_id"))
-        except SessionAuthorizationError as exc:
-            raise HTTPException(status_code=401, detail=str(exc)) from exc
-
+        raise HTTPException(
+            status_code=404,
+            detail=f"Session expired or not found. Call {TRIAGE_PREFIX}/start again.",
+        )
+    _verify_session(payload, state)
     return finalize_triage(db, payload.session_id, state)
+
+
+@router.post("/start", response_model=TriageStartResponse)
+def start_triage(x_kiosk_secret: str | None = Header(default=None)):
+    return start_triage_impl(x_kiosk_secret)
+
+
+@router.post("/message", response_model=TriageMessageResponse)
+def send_message(payload: TriageMessageRequest, db: Session = Depends(get_db)):
+    return send_message_impl(payload, db)
+
+
+@router.post("/end", response_model=TriageEndResponse)
+def end_triage(payload: TriageEndRequest, db: Session = Depends(get_db)):
+    return end_triage_impl(payload, db)
+
+
+@router.post("/session/end", response_model=SessionEndedResponse)
+def end_session(payload: TriageEndRequest):
+    return end_session_impl(payload)

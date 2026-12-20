@@ -36,6 +36,11 @@ class ConfigurationValidationTests(unittest.TestCase):
             validate_settings(valid_settings(jwt_secret="too-short"))
         self.assertIn("at least 32", str(ctx.exception))
 
+    def test_short_session_secret_is_rejected_when_configured(self):
+        with self.assertRaises(ConfigurationError) as ctx:
+            validate_settings(valid_settings(session_secret="short"))
+        self.assertIn("SESSION_SECRET", str(ctx.exception))
+
     def test_local_only_rejects_external_provider(self):
         with self.assertRaises(ConfigurationError) as ctx:
             validate_settings(valid_settings(llm_provider="gemini", local_only_llm=True))

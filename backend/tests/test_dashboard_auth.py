@@ -145,6 +145,45 @@ class DashboardAuthTests(unittest.TestCase):
         self.assertEqual(actions.count("auth.login_succeeded"), 1)
         self.assertEqual(actions.count("auth.login_failed"), 3)
 
+    def test_redis_backed_login_limiter_shares_state_across_instances(self):
+        class FakeRedis:
+            def __init__(self):
+                self.strings = {}
+                self.ttls = {}
+
+            def get(self, key):
+                return self.strings.get(key)
+
+            def ttl(self, key):
+                return self.ttls.get(key, -2) if key in self.strings else -2
+
+            def incr(self, key):
+                self.strings[key] = int(self.strings.get(key, 0)) + 1
+                return self.strings[key]
+
+            def expire(self, key, seconds):
+                if key in self.strings:
+                    self.ttls[key] = seconds
+
+            def setex(self, key, seconds, value):
+                self.strings[key] = value
+                self.ttls[key] = seconds
+
+            def delete(self, *keys):
+                for key in keys:
+                    self.strings.pop(key, None)
+                    self.ttls.pop(key, None)
+
+        fake = FakeRedis()
+        worker_a = LoginRateLimiter(client=fake)
+        worker_b = LoginRateLimiter(client=fake)
+        self.assertFalse(worker_a.record_failure("doctor@example.test", max_attempts=2, lockout_seconds=60))
+        self.assertTrue(worker_b.record_failure("doctor@example.test", max_attempts=2, lockout_seconds=60))
+        self.assertEqual(worker_b.retry_after("doctor@example.test"), 60)
+        self.assertEqual(worker_a.retry_after("doctor@example.test"), 60)
+        worker_a.clear("doctor@example.test")
+        self.assertEqual(worker_b.retry_after("doctor@example.test"), 0)
+
     def test_audit_details_drop_patient_identifiers(self):
         clean = sanitize_audit_details({"phone": "5550001111", "fields": ["diagnosis"], "ok": True})
         self.assertEqual(clean, {"fields": ["diagnosis"], "ok": True})

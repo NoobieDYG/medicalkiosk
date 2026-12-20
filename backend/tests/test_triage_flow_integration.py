@@ -99,11 +99,12 @@ class FullTriageFlowIntegrationTests(unittest.TestCase):
             self.assertTrue(result.finalize_requested)
             self.assertEqual(state["stage"], TriageStage.READY_TO_FINALIZE.value)
             self.assertEqual([option["name"] for option in state["doctor_options"]], ["Asha Rao"])
-            return finalize_triage(self.db, state_session_id(state), state)
+            result = finalize_triage(self.db, state_session_id(state), state)
+            return result, state
 
     def test_full_intake_flow_allocates_sequential_service_day_tokens(self):
-        first = self._run_flow("5550001111", "Synthetic One")
-        second = self._run_flow("5550002222", "Synthetic Two")
+        first, first_state = self._run_flow("5550001111", "Synthetic One")
+        second, _ = self._run_flow("5550002222", "Synthetic Two")
 
         self.assertEqual((first.token_number, second.token_number), (1, 2))
         self.assertEqual(first.doctor_name, "Asha Rao")
@@ -117,6 +118,20 @@ class FullTriageFlowIntegrationTests(unittest.TestCase):
         issued_events = self.db.query(AuditLog).filter(AuditLog.action == "token.issued").all()
         self.assertEqual(len(issued_events), 2)
         self.assertTrue(all(event.actor_type == "kiosk" for event in issued_events))
+
+        event_types = {event["type"] for event in first_state["events"]}
+        self.assertTrue(
+            {
+                "patient_message_received",
+                "department_recommended",
+                "doctor_options_presented",
+                "doctor_selected",
+                "patient_fact_corrected",
+                "symptom_fact_corrected",
+                "workflow_state_changed",
+            }
+            <= event_types
+        )
 
     def test_deterministic_emergency_escalation_blocks_routing_before_llm(self):
         state = session_store.get_session(session_store.create_session(hospital_id=1, kiosk_id=1))
