@@ -9,7 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from config import settings
-from databases.db import get_db
+from databases.db import atomic_transaction, get_db
 from databases.models import Doctors, Patients, Queue, RefreshToken, Visits
 from triage.protocol import API_PREFIX
 from .audit import record_audit_event
@@ -88,8 +88,7 @@ def _issue_refresh_token(db: Session, doctor: Doctors) -> tuple[str, RefreshToke
         expires_at=expires_at,
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    db.flush()
     return raw_token, row
 
 
@@ -102,8 +101,6 @@ def _revoke_all_refresh_tokens(db: Session, doctor_id: int) -> None:
     )
     for row in rows:
         row.revoked_at = now
-    if rows:
-        db.commit()
 
 
 def _token_pair(doctor: Doctors, refresh_token: str) -> dict:
@@ -161,15 +158,17 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     login_limiter.clear(email_key)
-    raw_refresh, _row = _issue_refresh_token(db, doctor)
-    record_audit_event(
-        db,
-        action="auth.login_succeeded",
-        hospital_id=doctor.hospital_id,
-        actor_type="staff",
-        actor_id=doctor.id,
-        resource_type="auth",
-    )
+    with atomic_transaction(db):
+        raw_refresh, _row = _issue_refresh_token(db, doctor)
+        record_audit_event(
+            db,
+            action="auth.login_succeeded",
+            hospital_id=doctor.hospital_id,
+            actor_type="staff",
+            actor_id=doctor.id,
+            resource_type="auth",
+            commit=False,
+        )
     return _token_pair(doctor, raw_refresh)
 
 
@@ -197,49 +196,52 @@ def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
         # A rotated token being presented again indicates possible theft:
         # revoke every active session for the staff member.
         if row.replaced_by_hash:
-            _revoke_all_refresh_tokens(db, row.doctor_id)
             reuse_doctor = db.get(Doctors, row.doctor_id)
-            record_audit_event(
-                db,
-                action="auth.refresh_reuse_detected",
-                hospital_id=reuse_doctor.hospital_id if reuse_doctor is not None else settings.hospital_id,
-                actor_type="staff",
-                actor_id=row.doctor_id,
-                resource_type="auth",
-            )
+            with atomic_transaction(db):
+                _revoke_all_refresh_tokens(db, row.doctor_id)
+                record_audit_event(
+                    db,
+                    action="auth.refresh_reuse_detected",
+                    hospital_id=reuse_doctor.hospital_id if reuse_doctor is not None else settings.hospital_id,
+                    actor_type="staff",
+                    actor_id=row.doctor_id,
+                    resource_type="auth",
+                    commit=False,
+                )
         raise _invalid()
 
     if expires_at <= now:
-        row.revoked_at = now
-        db.commit()
+        with atomic_transaction(db):
+            row.revoked_at = now
         raise _invalid()
 
     doctor = db.get(Doctors, row.doctor_id)
     if doctor is None:
-        row.revoked_at = now
-        db.commit()
+        with atomic_transaction(db):
+            row.revoked_at = now
         raise _invalid()
 
     new_raw = secrets.token_urlsafe(48)
     new_hash = _hash_refresh_token(new_raw)
-    row.revoked_at = now
-    row.replaced_by_hash = new_hash
-    db.add(
-        RefreshToken(
-            doctor_id=doctor.id,
-            token_hash=new_hash,
-            expires_at=now + datetime.timedelta(days=_refresh_token_expiry_days()),
+    with atomic_transaction(db):
+        row.revoked_at = now
+        row.replaced_by_hash = new_hash
+        db.add(
+            RefreshToken(
+                doctor_id=doctor.id,
+                token_hash=new_hash,
+                expires_at=now + datetime.timedelta(days=_refresh_token_expiry_days()),
+            )
         )
-    )
-    db.commit()
-    record_audit_event(
-        db,
-        action="auth.token_refreshed",
-        hospital_id=doctor.hospital_id,
-        actor_type="staff",
-        actor_id=doctor.id,
-        resource_type="auth",
-    )
+        record_audit_event(
+            db,
+            action="auth.token_refreshed",
+            hospital_id=doctor.hospital_id,
+            actor_type="staff",
+            actor_id=doctor.id,
+            resource_type="auth",
+            commit=False,
+        )
     return _token_pair(doctor, new_raw)
 
 
@@ -249,8 +251,8 @@ def logout(body: LogoutRequest | None = None, db: Session = Depends(get_db)):
     if raw:
         row = db.query(RefreshToken).filter(RefreshToken.token_hash == _hash_refresh_token(raw)).first()
         if row is not None and row.revoked_at is None:
-            row.revoked_at = datetime.datetime.now(datetime.UTC)
-            db.commit()
+            with atomic_transaction(db):
+                row.revoked_at = datetime.datetime.now(datetime.UTC)
     return {"ok": True}
 
 
@@ -270,20 +272,21 @@ def update_me(
     data = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     if not data:
         raise HTTPException(status_code=400, detail="Nothing to update")
-    for field, value in data.items():
-        setattr(doctor, field, value.strip())
-    db.commit()
+    with atomic_transaction(db):
+        for field, value in data.items():
+            setattr(doctor, field, value.strip())
+        record_audit_event(
+            db,
+            action="staff.profile_updated",
+            hospital_id=doctor.hospital_id,
+            actor_type="staff",
+            actor_id=doctor.id,
+            resource_type="doctor",
+            resource_id=doctor.id,
+            details={"fields": sorted(data.keys())},
+            commit=False,
+        )
     db.refresh(doctor)
-    record_audit_event(
-        db,
-        action="staff.profile_updated",
-        hospital_id=doctor.hospital_id,
-        actor_type="staff",
-        actor_id=doctor.id,
-        resource_type="doctor",
-        resource_id=doctor.id,
-        details={"fields": sorted(data.keys())},
-    )
     return doctor_to_dict(doctor)
 
 
@@ -295,18 +298,20 @@ def change_password(
 ):
     if not doctor.password_hash or not verify_password(body.old_password, doctor.password_hash):
         raise HTTPException(status_code=400, detail="Old password is incorrect")
-    doctor.password_hash = hash_password(body.new_password)
-    db.commit()
-    _revoke_all_refresh_tokens(db, doctor.id)
-    record_audit_event(
-        db,
-        action="auth.password_changed",
-        hospital_id=doctor.hospital_id,
-        actor_type="staff",
-        actor_id=doctor.id,
-        resource_type="doctor",
-        resource_id=doctor.id,
-    )
+    new_password_hash = hash_password(body.new_password)
+    with atomic_transaction(db):
+        doctor.password_hash = new_password_hash
+        _revoke_all_refresh_tokens(db, doctor.id)
+        record_audit_event(
+            db,
+            action="auth.password_changed",
+            hospital_id=doctor.hospital_id,
+            actor_type="staff",
+            actor_id=doctor.id,
+            resource_type="doctor",
+            resource_id=doctor.id,
+            commit=False,
+        )
     return {"ok": True}
 
 
@@ -405,7 +410,7 @@ def save_slip_section(
     doctor: Doctors = Depends(require_roles(ROLE_DOCTOR, ROLE_HOSPITAL_ADMIN)),
     db: Session = Depends(get_db),
 ):
-    visit = get_owned_visit(db, visit_id, doctor)
+    visit = get_owned_visit(db, visit_id, doctor, for_update=True)
     if visit.completed_at is not None:
         raise HTTPException(status_code=409, detail="Visit is completed and can no longer be edited")
 
@@ -413,20 +418,21 @@ def save_slip_section(
     if not data:
         raise HTTPException(status_code=400, detail="Nothing to save")
 
-    for field, value in data.items():
-        setattr(visit, field, value.strip())
-    db.commit()
+    with atomic_transaction(db):
+        for field, value in data.items():
+            setattr(visit, field, value.strip())
+        record_audit_event(
+            db,
+            action="visit.slip_updated",
+            hospital_id=doctor.hospital_id,
+            actor_type="staff",
+            actor_id=doctor.id,
+            resource_type="visit",
+            resource_id=visit.id,
+            details={"fields": sorted(data.keys())},
+            commit=False,
+        )
     db.refresh(visit)
-    record_audit_event(
-        db,
-        action="visit.slip_updated",
-        hospital_id=doctor.hospital_id,
-        actor_type="staff",
-        actor_id=doctor.id,
-        resource_type="visit",
-        resource_id=visit.id,
-        details={"fields": sorted(data.keys())},
-    )
     return build_slip(db, visit)
 
 
@@ -436,22 +442,23 @@ def complete_visit(
     doctor: Doctors = Depends(require_roles(ROLE_DOCTOR, ROLE_HOSPITAL_ADMIN)),
     db: Session = Depends(get_db),
 ):
-    visit = get_owned_visit(db, visit_id, doctor)
+    visit = get_owned_visit(db, visit_id, doctor, for_update=True)
     if visit.completed_at is None:
-        visit.completed_at = datetime.datetime.now(datetime.UTC)
-        visit.status = "completed"
-        queue = db.query(Queue).filter(Queue.visit_id == visit.id).first()
-        if queue is not None:
-            queue.status = "completed"
-        db.commit()
+        with atomic_transaction(db):
+            visit.completed_at = datetime.datetime.now(datetime.UTC)
+            visit.status = "completed"
+            queue = db.query(Queue).filter(Queue.visit_id == visit.id).first()
+            if queue is not None:
+                queue.status = "completed"
+            record_audit_event(
+                db,
+                action="visit.completed",
+                hospital_id=doctor.hospital_id,
+                actor_type="staff",
+                actor_id=doctor.id,
+                resource_type="visit",
+                resource_id=visit.id,
+                commit=False,
+            )
         db.refresh(visit)
-        record_audit_event(
-            db,
-            action="visit.completed",
-            hospital_id=doctor.hospital_id,
-            actor_type="staff",
-            actor_id=doctor.id,
-            resource_type="visit",
-            resource_id=visit.id,
-        )
     return visit_detail(db, visit)

@@ -61,6 +61,9 @@ def synthesize_speech(text: str) -> bytes:
         wav_file.setnchannels(1)
         wav_file.setsampwidth(2)
         wav_file.setframerate(voice.config.sample_rate)
-        voice.synthesize(text, wav_file)
+        if hasattr(voice, "synthesize_wav"):
+            voice.synthesize_wav(text, wav_file)
+        else:
+            voice.synthesize(text, wav_file)
 
     return buffer.getvalue()

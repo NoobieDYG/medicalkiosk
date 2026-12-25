@@ -11,7 +11,7 @@ from config import settings
 from dashboard.auth import ROLE_DOCTOR, hash_password, login_limiter
 from databases.db import get_db
 from databases.migrate import apply_migrations, load_migrations
-from databases.models import Doctors, Patients, Queue, Visits
+from databases.models import AuditLog, Doctors, Patients, Queue, Visits
 
 
 class DashboardHttpTests(unittest.TestCase):
@@ -171,9 +171,101 @@ class DashboardHttpTests(unittest.TestCase):
         client = self._client()
         try:
             response = client.get("/api/v1/slip/slip-1")
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["token_number"], 1)
+            self.assertEqual(response.status_code, 410)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
+        finally:
+            self.tearDownApp()
+
+    def test_slip_update_and_completion_roll_back_if_audit_write_fails(self):
+        from dashboard import routes_doctor
+
+        self.db.add(Patients(id=1, hospital_id=1, name="Synthetic", age=32, gender="other", phone="5550001111"))
+        self.db.add(
+            Visits(
+                id=1,
+                hospital_id=1,
+                patient_id=1,
+                doctor_id=1,
+                slip_id="slip-atomic",
+                department="General Medicine",
+                diagnosis="Original",
+            )
+        )
+        self.db.add(Queue(id=1, hospital_id=1, visit_id=1, token_number=1, status="waiting"))
+        self.db.commit()
+        doctor = self.db.get(Doctors, 1)
+
+        with patch.object(routes_doctor, "record_audit_event", side_effect=RuntimeError("audit unavailable")):
+            with self.assertRaises(RuntimeError):
+                routes_doctor.save_slip_section(
+                    1,
+                    routes_doctor.SlipUpdate(diagnosis="Changed"),
+                    doctor=doctor,
+                    db=self.db,
+                )
+            with self.assertRaises(RuntimeError):
+                routes_doctor.complete_visit(1, doctor=doctor, db=self.db)
+
+        self.db.expire_all()
+        visit = self.db.get(Visits, 1)
+        self.assertEqual(visit.diagnosis, "Original")
+        self.assertIsNone(visit.completed_at)
+        self.assertEqual(visit.status, "waiting")
+        self.assertEqual(self.db.query(Queue).filter_by(id=1).one().status, "waiting")
+        self.assertEqual(self.db.query(AuditLog).count(), 0)
+
+    def test_doctor_completes_and_loads_slip_for_printing(self):
+        self.db.add(Patients(id=1, hospital_id=1, name="Synthetic", age=32, gender="other", phone="5550001111"))
+        self.db.add(Visits(id=1, hospital_id=1, patient_id=1, doctor_id=1, slip_id="slip-print", department="General Medicine"))
+        self.db.add(Queue(id=1, hospital_id=1, visit_id=1, token_number=1, status="waiting"))
+        self.db.commit()
+        client = self._client()
+        try:
+            login = client.post(
+                "/api/v1/auth/login",
+                json={"email": "doctor@example.test", "password": "correct-password"},
+            ).json()
+            headers = {"Authorization": f"Bearer {login['access_token']}"}
+
+            opened = client.get("/api/v1/doctor/visits/1", headers=headers)
+            self.assertEqual(opened.status_code, 200)
+            self.assertEqual(opened.json()["slip"]["status"], "open")
+
+            saved = client.patch(
+                "/api/v1/doctor/visits/1/slip",
+                headers=headers,
+                json={
+                    "diagnosis": "Viral fever",
+                    "follow_ups": "Review in 3 days",
+                    "prescription": "Rest and fluids",
+                },
+            )
+            self.assertEqual(saved.status_code, 200)
+            self.assertEqual(saved.json()["diagnosis"], "Viral fever")
+
+            completed = client.post("/api/v1/doctor/visits/1/complete", headers=headers)
+            self.assertEqual(completed.status_code, 200)
+            slip = completed.json()["slip"]
+            self.assertEqual(slip["status"], "completed")
+            self.assertEqual(slip["diagnosis"], "Viral fever")
+            self.assertEqual(slip["follow_ups"], "Review in 3 days")
+            self.assertEqual(slip["prescription"], "Rest and fluids")
+
+            printed = client.get("/api/v1/doctor/visits/1", headers=headers)
+            self.assertEqual(printed.status_code, 200)
+            self.assertEqual(printed.json()["slip"], slip)
+            self.db.expire_all()
+            self.assertEqual(self.db.query(Queue).filter_by(id=1).one().status, "completed")
+
+            locked = client.patch(
+                "/api/v1/doctor/visits/1/slip",
+                headers=headers,
+                json={"diagnosis": "Changed"},
+            )
+            self.assertEqual(locked.status_code, 409)
+
+            self.assertEqual(client.post("/api/v1/public/documents/session", json={"token": "x"}).status_code, 404)
+            self.assertEqual(client.get("/api/v1/kiosk/channel-bindings/current").status_code, 404)
         finally:
             self.tearDownApp()
 

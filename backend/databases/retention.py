@@ -27,7 +27,7 @@ def _cutoff(days: int, now: datetime) -> datetime:
     return now - timedelta(days=days)
 
 
-def purge_conversations(db: Session, now: datetime, days: int, *, apply: bool) -> RetentionResult:
+def purge_conversations(db: Session, now: datetime, days: int, *, apply: bool, commit: bool = True) -> RetentionResult:
     if days == 0:
         return RetentionResult("conversations", days, None, 0, 0, apply, skipped=True)
     cutoff = _cutoff(days, now)
@@ -36,11 +36,12 @@ def purge_conversations(db: Session, now: datetime, days: int, *, apply: bool) -
     affected = 0
     if apply and candidates:
         affected = query.delete(synchronize_session=False)
-        db.commit()
+        if commit:
+            db.commit()
     return RetentionResult("conversations", days, cutoff.isoformat(), candidates, affected, apply)
 
 
-def purge_intake_summaries(db: Session, now: datetime, days: int, *, apply: bool) -> RetentionResult:
+def purge_intake_summaries(db: Session, now: datetime, days: int, *, apply: bool, commit: bool = True) -> RetentionResult:
     if days == 0:
         return RetentionResult("intake_summaries", days, None, 0, 0, apply, skipped=True)
     cutoff = _cutoff(days, now)
@@ -59,11 +60,12 @@ def purge_intake_summaries(db: Session, now: datetime, days: int, *, apply: bool
             {Visits.symptom_summary: None, Visits.ai_impression: None},
             synchronize_session=False,
         )
-        db.commit()
+        if commit:
+            db.commit()
     return RetentionResult("intake_summaries", days, cutoff.isoformat(), candidates, affected, apply)
 
 
-def purge_audit_logs(db: Session, now: datetime, days: int, *, apply: bool) -> RetentionResult:
+def purge_audit_logs(db: Session, now: datetime, days: int, *, apply: bool, commit: bool = True) -> RetentionResult:
     if days == 0:
         return RetentionResult("audit_logs", days, None, 0, 0, apply, skipped=True)
     cutoff = _cutoff(days, now)
@@ -72,7 +74,8 @@ def purge_audit_logs(db: Session, now: datetime, days: int, *, apply: bool) -> R
     affected = 0
     if apply and candidates:
         affected = query.delete(synchronize_session=False)
-        db.commit()
+        if commit:
+            db.commit()
     return RetentionResult("audit_logs", days, cutoff.isoformat(), candidates, affected, apply)
 
 
@@ -81,11 +84,23 @@ def run_retention(db: Session, *, conversation_days: int | None = None, intake_s
     conversation_days = settings.retention_conversation_days if conversation_days is None else conversation_days
     intake_summary_days = settings.retention_intake_summary_days if intake_summary_days is None else intake_summary_days
     audit_days = settings.retention_audit_days if audit_days is None else audit_days
-    return [
-        purge_conversations(db, now, conversation_days, apply=apply),
-        purge_intake_summaries(db, now, intake_summary_days, apply=apply),
-        purge_audit_logs(db, now, audit_days, apply=apply),
-    ]
+    if not apply:
+        return [
+            purge_conversations(db, now, conversation_days, apply=False),
+            purge_intake_summaries(db, now, intake_summary_days, apply=False),
+            purge_audit_logs(db, now, audit_days, apply=False),
+        ]
+    try:
+        results = [
+            purge_conversations(db, now, conversation_days, apply=True, commit=False),
+            purge_intake_summaries(db, now, intake_summary_days, apply=True, commit=False),
+            purge_audit_logs(db, now, audit_days, apply=True, commit=False),
+        ]
+        db.commit()
+        return results
+    except Exception:
+        db.rollback()
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:

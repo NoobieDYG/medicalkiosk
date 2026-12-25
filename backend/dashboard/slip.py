@@ -9,7 +9,13 @@ from databases.models import Doctors, Patients, Queue, Visits
 HOSPITAL_SCOPED_ROLES = frozenset({"hospital_admin", "receptionist", "security_auditor"})
 
 
-def get_owned_visit(db: Session, visit_id: int, doctor: Doctors) -> Visits:
+def get_owned_visit(
+    db: Session,
+    visit_id: int,
+    doctor: Doctors,
+    *,
+    for_update: bool = False,
+) -> Visits:
     role = getattr(doctor, "role", None) or "doctor"
     query = db.query(Visits).filter(
         Visits.id == visit_id,
@@ -19,6 +25,8 @@ def get_owned_visit(db: Session, visit_id: int, doctor: Doctors) -> Visits:
         query = query.filter(Visits.doctor_id == doctor.id)
     elif role not in HOSPITAL_SCOPED_ROLES:
         raise HTTPException(status_code=403, detail="Insufficient role permissions")
+    if for_update:
+        query = query.with_for_update()
 
     visit = query.first()
     if visit is None:

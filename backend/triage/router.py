@@ -126,59 +126,70 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
 
     symptom_summary = ", ".join(f"{key}: {value}" for key, value in state["symptom_data"].items() if value)
     state["ai_impression"] = build_triage_impression(state["symptom_data"])
+    doctor_name = doctor.name
+    department = state["department"]
+    slip_id = secrets.token_urlsafe(16)
 
-    visit = Visits(
-        patient_id=state["patient_id"],
-        doctor_id=doctor.id,
-        symptom_summary=symptom_summary,
-        department=state["department"],
-        icd_code=state.get("icd_code"),
-        ai_impression=state.get("ai_impression"),
-        status="waiting",
-        hospital_id=hospital_id,
-        kiosk_id=state.get("kiosk_id"),
-        slip_id=secrets.token_urlsafe(16),
-    )
-    db.add(visit)
-    db.commit()
-    db.refresh(visit)
-
-    service_date = datetime.now(timezone.utc).date()
-    next_token = _next_queue_token(db, hospital_id, service_date)
-
-    db.add(
-        Queue(
-            visit_id=visit.id,
-            token_number=next_token,
+    # Visit, queue token, triage transcript, and audit event are one atomic
+    # transaction. The advisory lock in _next_queue_token is held until this
+    # commit, so token allocation and issuance cannot be split by a failure.
+    try:
+        visit = Visits(
+            patient_id=state["patient_id"],
+            doctor_id=doctor.id,
+            symptom_summary=symptom_summary,
+            department=department,
+            icd_code=state.get("icd_code"),
+            ai_impression=state.get("ai_impression"),
             status="waiting",
             hospital_id=hospital_id,
-            service_date=service_date,
+            kiosk_id=state.get("kiosk_id"),
+            slip_id=slip_id,
         )
-    )
-    db.add(Triage(visit_id=visit.id, conversation_json=state["messages"], hospital_id=hospital_id))
-    db.commit()
+        db.add(visit)
+        db.flush()
+
+        service_date = datetime.now(timezone.utc).date()
+        next_token = _next_queue_token(db, hospital_id, service_date)
+
+        db.add(
+            Queue(
+                visit_id=visit.id,
+                token_number=next_token,
+                status="waiting",
+                hospital_id=hospital_id,
+                service_date=service_date,
+            )
+        )
+        db.add(Triage(visit_id=visit.id, conversation_json=state["messages"], hospital_id=hospital_id))
+        record_audit_event(
+            db,
+            action="token.issued",
+            hospital_id=hospital_id,
+            actor_type="kiosk",
+            actor_id=state.get("kiosk_id"),
+            resource_type="visit",
+            resource_id=visit.id,
+            details={"doctor_id": doctor.id, "token_number": next_token},
+            commit=False,
+        )
+        visit_id = visit.id
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     metrics.record_token_issued()
     metrics.record_session_completed()
-    record_audit_event(
-        db,
-        action="token.issued",
-        hospital_id=hospital_id,
-        actor_type="kiosk",
-        actor_id=state.get("kiosk_id"),
-        resource_type="visit",
-        resource_id=visit.id,
-        details={"doctor_id": doctor.id, "token_number": next_token},
-    )
     delete_session(session_id)
 
     return TriageEndResponse(
         api_version=API_VERSION,
         token_number=next_token,
-        doctor_name=doctor.name,
-        department=state["department"],
-        visit_id=visit.id,
-        slip_id=visit.slip_id,
+        doctor_name=doctor_name,
+        department=department,
+        visit_id=visit_id,
+        slip_id=slip_id,
     )
 
 

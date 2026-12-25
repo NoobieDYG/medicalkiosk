@@ -39,7 +39,7 @@ class GeminiProvider:
             config_kwargs["response_mime_type"] = "application/json"
             config_kwargs["response_schema"] = llm_request.response_schema
 
-        model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+        model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         try:
             response = self._client().models.generate_content(
                 model=model,

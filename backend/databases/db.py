@@ -1,7 +1,10 @@
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker, DeclarativeBase
+from contextlib import contextmanager
 import os
+
 from dotenv import load_dotenv
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
 load_dotenv()
 
 DATABASE_URL = os.getenv('DATABASE_URL')
@@ -20,6 +23,17 @@ SessionLocal = sessionmaker(
 
 class Base(DeclarativeBase):
     pass
+
+
+@contextmanager
+def atomic_transaction(db: Session):
+    """Commit one unit of work atomically, rolling back on any failure."""
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
 
 def init_db():

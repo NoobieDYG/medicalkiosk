@@ -133,6 +133,55 @@ class FullTriageFlowIntegrationTests(unittest.TestCase):
             <= event_types
         )
 
+    def _finalize_state(self) -> dict:
+        patient = Patients(
+            hospital_id=1,
+            name="Synthetic Rollback",
+            age=34,
+            gender="female",
+            phone="5550003333",
+        )
+        self.db.add(patient)
+        self.db.commit()
+        return {
+            "stage": TriageStage.READY_TO_FINALIZE.value,
+            "messages": [{"role": "patient", "text": "synthetic"}],
+            "patient_id": patient.id,
+            "symptom_data": {"symptom": "fever", "duration": "two days", "red_flags": []},
+            "department": "General Medicine",
+            "icd_code": None,
+            "doctor_options": [{"id": 1, "name": "Asha Rao"}],
+            "selected_doctor_id": 1,
+            "hospital_id": 1,
+            "kiosk_id": 1,
+        }
+
+    def test_finalize_failure_rolls_back_visit_queue_triage_and_audit(self):
+        state = self._finalize_state()
+        with patch("triage.router.build_triage_impression", return_value="Synthetic impression"), patch(
+            "triage.router._next_queue_token", side_effect=RuntimeError("queue unavailable")
+        ):
+            with self.assertRaises(RuntimeError):
+                finalize_triage(self.db, "session-failure", state)
+
+        self.assertEqual(self.db.query(Visits).count(), 0)
+        self.assertEqual(self.db.query(Queue).count(), 0)
+        self.assertEqual(self.db.query(Triage).count(), 0)
+        self.assertEqual(self.db.query(AuditLog).count(), 0)
+
+    def test_finalize_audit_failure_rolls_back_every_write(self):
+        state = self._finalize_state()
+        with patch("triage.router.build_triage_impression", return_value="Synthetic impression"), patch(
+            "triage.router.record_audit_event", side_effect=RuntimeError("audit unavailable")
+        ):
+            with self.assertRaises(RuntimeError):
+                finalize_triage(self.db, "session-audit-failure", state)
+
+        self.assertEqual(self.db.query(Visits).count(), 0)
+        self.assertEqual(self.db.query(Queue).count(), 0)
+        self.assertEqual(self.db.query(Triage).count(), 0)
+        self.assertEqual(self.db.query(AuditLog).count(), 0)
+
     def test_deterministic_emergency_escalation_blocks_routing_before_llm(self):
         state = session_store.get_session(session_store.create_session(hospital_id=1, kiosk_id=1))
         with patch("triage.logic.understand_turn") as understand:
