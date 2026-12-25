@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch } from './doctorApi.js';
-import { formatDateTime } from './format.js';
 import OpdSlip from './OpdSlip.jsx';
 
 const SECTIONS = [
@@ -220,13 +219,23 @@ export default function VisitPage() {
           )}
 
           {completed && (
-            <p className="dr-muted">
-              This visit is complete, so the slip is read-only.
-            </p>
+            <div className="dr-complete">
+              <p className="dr-muted">
+                This visit is complete, so the slip is read-only.
+              </p>
+              <button
+                type="button"
+                className="dr-btn dr-btn--primary"
+                onClick={() => window.print()}
+              >
+                Print slip
+              </button>
+              <p className="dr-muted">Print the slip and hand it to the patient.</p>
+            </div>
           )}
         </div>
 
-        <aside className="dr-visit-right">
+        <aside className="dr-visit-right dr-print-area">
           <OpdSlip slip={slip} />
         </aside>
       </div>

@@ -8,9 +8,6 @@ import TokenDisplay from '../../screens/TokenDisplay/TokenDisplay.jsx';
 const HOSPITAL_ID = Number(import.meta.env.VITE_HOSPITAL_ID || 1);
 const KIOSK_ID = Number(import.meta.env.VITE_KIOSK_ID || 1);
 
-// The address a patient's phone can reach the frontend at (used inside the QR code).
-const PUBLIC_BASE_URL = (import.meta.env.VITE_PUBLIC_BASE_URL || window.location.origin).replace(/\/$/, '');
-
 const CONVERSATION_SCREENS = [SCREEN.CONVERSATION, SCREEN.EMERGENCY];
 
 function micErrorMessage(err) {
@@ -111,11 +108,9 @@ export default function AssistantShell() {
   }
 
   if (screen === SCREEN.TOKEN) {
-    const slipUrl = token?.slip_id ? `${PUBLIC_BASE_URL}/s/${token.slip_id}` : null;
     return (
       <TokenDisplay
         token={token?.token_number ?? token}
-        slipUrl={slipUrl}
         onReset={handleReset}
       />
     );

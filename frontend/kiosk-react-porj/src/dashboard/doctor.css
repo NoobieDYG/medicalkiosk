@@ -414,6 +414,54 @@
     order: -1;
   }
 }
+
+@media print {
+  @page {
+    size: A5;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #fff;
+  }
+
+  .dr-sidebar,
+  .dr-back,
+  .dr-visit-head,
+  .dr-visit-left,
+  .dr-toast,
+  .dr-nav {
+    display: none !important;
+  }
+
+  .dr-shell {
+    display: block;
+    min-height: 0;
+    background: #fff;
+  }
+
+  .dr-main {
+    padding: 0;
+  }
+
+  .dr-visit-grid {
+    display: block;
+  }
+
+  .dr-print-area {
+    position: static;
+    width: 100%;
+  }
+
+  .dr-print-area .opd-slip {
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: #fff;
+  }
+}
 /* ---------- profile page ---------- */
 
 .dr-profile {

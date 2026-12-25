@@ -5,7 +5,6 @@ import DoctorLayout from './dashboard/DoctorLayout.jsx';
 import LoginPage from './dashboard/LoginPage.jsx';
 import ProfilePage from './dashboard/ProfilePage.jsx';
 import ProtectedRoute from './dashboard/ProtectedRoute.jsx';
-import SlipPage from './dashboard/SlipPage.jsx';
 import TokenListPage from './dashboard/TokenListPage.jsx';
 import VisitPage from './dashboard/VisitPage.jsx';
 
@@ -14,7 +13,6 @@ export default function App() {
     <AuthProvider>
       <Routes>
         <Route path="/" element={<AssistantShell />} />
-        <Route path="/s/:slipId" element={<SlipPage />} />
         <Route path="/dr/login" element={<LoginPage />} />
 
         <Route element={<ProtectedRoute />}>
