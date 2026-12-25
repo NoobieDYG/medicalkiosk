@@ -24,6 +24,28 @@ class SymptomFacts:
 class DoctorOption:
     id: int
     name: str
+    specialty: str | None = None
+    available: bool | None = None
+
+
+def doctor_option_from_dict(option: dict[str, Any]) -> DoctorOption:
+    available = option.get("available")
+    specialty = option.get("specialty") or option.get("department")
+    return DoctorOption(
+        id=int(option["id"]),
+        name=str(option.get("name", "")),
+        specialty=str(specialty) if specialty else None,
+        available=available if isinstance(available, bool) else None,
+    )
+
+
+def doctor_option_to_dict(option: DoctorOption) -> dict[str, Any]:
+    payload: dict[str, Any] = {"id": option.id, "name": option.name}
+    if option.specialty:
+        payload["specialty"] = option.specialty
+    if option.available is not None:
+        payload["available"] = option.available
+    return payload
 
 
 @dataclass(frozen=True)
@@ -53,7 +75,7 @@ class ConversationState:
         patient_data = state.get("patient_data") or {}
         symptom_data = state.get("symptom_data") or {}
         options = tuple(
-            DoctorOption(id=int(option["id"]), name=str(option.get("name", "")))
+            doctor_option_from_dict(option)
             for option in state.get("doctor_options") or []
             if isinstance(option, dict) and "id" in option
         )
@@ -103,7 +125,7 @@ class ConversationState:
             },
             "department": self.department,
             "icd_code": self.icd_code,
-            "doctor_options": [{"id": option.id, "name": option.name} for option in self.doctor_options],
+            "doctor_options": [doctor_option_to_dict(option) for option in self.doctor_options],
             "selected_doctor_id": self.selected_doctor_id,
             "stage": self.stage,
             "patient_id": self.patient_id,

@@ -2,8 +2,9 @@
   width: 100%;
   height: 100%;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: var(--space-8);
+  min-height: 0;
   transition: gap var(--duration-layout) var(--ease-standard);
 }
 
@@ -11,9 +12,26 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-8);
+  justify-content: flex-start;
+  gap: var(--space-4);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   transition: flex-basis var(--duration-layout) var(--ease-standard),
               width var(--duration-layout) var(--ease-standard);
+}
+
+.stage-layout__primary .mascot {
+  flex-shrink: 0;
+  width: clamp(120px, 16vw, 180px);
+}
+
+.stage-layout__primary .transcript {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 7rem;
+  max-height: none;
 }
 
 .stage-layout__panel {
@@ -39,10 +57,27 @@
 
 /* Split mode: primary shifts to ~35%, panel takes ~65% */
 .stage-layout--split .stage-layout__primary {
-  width: 35%;
-  flex-basis: 35%;
+  width: 38%;
+  flex-basis: 38%;
   align-items: flex-start;
   text-align: left;
+}
+
+.stage-layout--split .transcript__bubble {
+  font-size: var(--text-xl);
+}
+
+@media (max-width: 900px) {
+  .stage-layout--split {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stage-layout--split .stage-layout__primary,
+  .stage-layout--split .stage-layout__panel {
+    width: 100%;
+    flex-basis: auto;
+  }
 }
 
 .stage-layout--split .stage-layout__panel {

@@ -22,4 +22,18 @@ def make_redis_client(url: str | None = None, *, decode_responses: bool = True) 
     )
 
 
+def make_pubsub_client(url: str | None = None) -> redis.Redis:
+    """Redis client for blocking pub/sub reads. socket_timeout is unset so a
+    quiet subscription is not treated as a failed request.
+    """
+    return redis.Redis.from_url(
+        url or _redis_url(),
+        decode_responses=True,
+        socket_connect_timeout=1,
+        socket_timeout=None,
+        retry=Retry(NoBackoff(), 0),
+        retry_on_error=[],
+    )
+
+
 redis_client = make_redis_client()

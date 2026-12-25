@@ -11,6 +11,7 @@ export default function Conversation({
   mascotState,
   transcriptLines,
   doctorList,
+  selectedDoctor,
   onSelectDoctor,
   micActive,
   onToggleMic,
@@ -32,6 +33,7 @@ export default function Conversation({
   const panelActive = !inEmergency && Boolean(doctorList && doctorList.length > 0);
   const stageText = stageLabel(stage);
   const statusText = emergency ? 'Staff assistance needed' : mascotStatusLabel(mascotState);
+  const reviewDepartment = selectedDoctor?.specialty || selectedDoctor?.department;
 
   const handleTextSubmit = (event) => {
     event.preventDefault();
@@ -87,17 +89,23 @@ export default function Conversation({
 
   return (
     <div className="conversation">
-      <div className="conversation__status" role="status" aria-live="polite">
-        {stageText && (
-          <span className="conversation__stage">
-            Step: <strong>{stageText}</strong>
+      <header className="conversation__top">
+        <div>
+          <p className="conversation__kicker">MedKiosk</p>
+          <p className="conversation__brand">Clinic intake</p>
+        </div>
+        <div className="conversation__status" role="status" aria-live="polite">
+          {stageText && (
+            <span className="conversation__stage">
+              Step: <strong>{stageText}</strong>
+            </span>
+          )}
+          <span className={`conversation__state conversation__state--${mascotState}`}>
+            {statusText}
           </span>
-        )}
-        <span className={`conversation__state conversation__state--${mascotState}`}>
-          {statusText}
-        </span>
-        {!connected && <span className="conversation__disconnected">Connecting…</span>}
-      </div>
+          {!connected && <span className="conversation__disconnected">Connecting…</span>}
+        </div>
+      </header>
 
       <StageLayout
         panelActive={panelActive}
@@ -105,6 +113,20 @@ export default function Conversation({
         transcriptSlot={<Transcript lines={transcriptLines} />}
         panelSlot={<DoctorPanel items={doctorList} onSelect={onSelectDoctor} />}
       />
+
+      {awaitingConfirmation && (
+        <section className="conversation__review" aria-live="polite">
+          <p className="conversation__review-kicker">Review your booking</p>
+          <h2 className="conversation__review-title">
+            {selectedDoctor?.name ? `Dr. ${selectedDoctor.name}` : 'Confirm your selected doctor'}
+          </h2>
+          {reviewDepartment && <p className="conversation__review-meta">{reviewDepartment}</p>}
+          <p className="conversation__review-copy">
+            A queue token is issued only after you confirm. You can still change the doctor or correct
+            any detail before then.
+          </p>
+        </section>
+      )}
 
       {statusError && (
         <p className="conversation__error" role="alert">

@@ -13,6 +13,7 @@ from databases.db import atomic_transaction, get_db
 from databases.models import Doctors, Patients, Queue, RefreshToken, Visits
 from triage.protocol import API_PREFIX
 from .audit import record_audit_event
+from .queue_bus import publish_queue_event
 from .auth import (
     ROLE_DOCTOR,
     ROLE_HOSPITAL_ADMIN,
@@ -461,4 +462,14 @@ def complete_visit(
                 commit=False,
             )
         db.refresh(visit)
+        queue = db.query(Queue).filter(Queue.visit_id == visit.id).first()
+        publish_queue_event(
+            {
+                "type": "visit.completed",
+                "hospital_id": visit.hospital_id,
+                "doctor_id": visit.doctor_id,
+                "visit_id": visit.id,
+                "token_number": queue.token_number if queue is not None else None,
+            }
+        )
     return visit_detail(db, visit)

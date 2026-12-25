@@ -39,6 +39,17 @@ OPD slip printing workflow implemented:
 - Removed the earlier OPD document-link/delivery implementation (documents modules, channel adapters, worker, migration 0005, public/document/kiosk-binding/webhook routes, and patient link pages). Legacy `GET|POST /api/v1/slip/{slip_id}` returns `410 Gone`, and the kiosk token screen shows only the token number.
 - Verified with an added dashboard HTTP test covering save → complete → load slip for printing, read-only enforcement after completion, and removal of public document routes. Full suite: 97 tests (93 pass, 4 real-service skipped). Frontend `npm run lint` exits 0 with one pre-existing `AuthContext` fast-refresh warning; `npm run build` passes.
 
+Staff dashboard UI redesigned:
+
+- The `/dr` screens now use a staff workstation layout: branded sign-in, role-aware queue copy, scrollable pages, and a visit chart with live slip preview.
+- Doctors and hospital admins can still save slip fields, complete visits, and print. Receptionists and security auditors see the same records without edit or complete controls.
+- Logout calls `POST /api/v1/auth/logout` before clearing local tokens.
+
+Kiosk UI redesigned and staff queue made live:
+
+- The patient kiosk now greets with the mascot, shows spoken lines as a speech bubble, presents doctor cards with specialty and availability, reviews the booking before confirmation, and displays the issued token with doctor and department.
+- After a token is issued or a visit is completed, the backend publishes a small queue event. Staff dashboards subscribe on `WS /api/v1/doctor/ws/queue` after sending the access token as the first message, then refresh `GET /api/v1/doctor/tokens`. Redis pub/sub fans events across workers; if Redis is unavailable, the same worker still delivers events in-process. The queue page keeps a slower poll as a reconnect safety net.
+
 Additional Phase 0–2/5 work completed:
 
 - Fixed triage prompt helpers to call the gateway (`_call_llm`) instead of an undefined legacy Gemini helper, and let provider failures reach deterministic fallback.
@@ -201,8 +212,9 @@ The security model should distinguish:
 - `frontend/kiosk-react-porj/src/lib/websocket.js`: browser WebSocket client.
 - `frontend/kiosk-react-porj/src/hooks/useVoiceSession.js`: audio session behavior.
 - `frontend/kiosk-react-porj/src/state/sessionMachine.js`: frontend screen state.
-- `frontend/kiosk-react-porj/src/dashboard/`: doctor dashboard screens, API access, and completed-visit slip printing (`VisitPage.jsx`, `doctor.css` print stylesheet).
-- `frontend/kiosk-react-porj/src/screens/TokenDisplay/`: kiosk token-number screen.
+- `frontend/kiosk-react-porj/src/dashboard/`: staff dashboard screens, API access, role-aware visit actions, and completed-visit slip printing (`VisitPage.jsx`, `doctor.css` print stylesheet). Doctors and hospital admins edit slips; receptionists and security auditors get a read-only hospital view.
+- `frontend/kiosk-react-porj/src/screens/TokenDisplay/`: kiosk token screen with number, doctor, and department.
+- `frontend/kiosk-react-porj/src/dashboard/queueSocket.js`: authenticated staff queue WebSocket client.
 
 ## 4. Target Architecture
 

@@ -12,6 +12,7 @@ export default function DoctorPanel({ items, onSelect }) {
 
   return (
     <div className="doctor-panel">
+      <p className="doctor-panel__kicker">Choose a doctor</p>
       <h2 className="doctor-panel__heading">Recommended doctors</h2>
       <p className="doctor-panel__hint">Tap a card, or say the number.</p>
 

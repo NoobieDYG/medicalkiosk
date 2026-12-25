@@ -208,6 +208,28 @@ def create_access_token(doctor_id: int, *, role: str | None = None, hospital_id:
     return jwt.encode(payload, _jwt_secret(), algorithm=JWT_ALGORITHM)
 
 
+def authenticate_access_token(token: str, db: Session) -> Doctors | None:
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, _jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("typ", "access") != "access":
+            return None
+        doctor_id = int(payload["sub"])
+    except (jwt.PyJWTError, KeyError, ValueError, RuntimeError):
+        return None
+
+    doctor = db.query(Doctors).filter(Doctors.id == doctor_id).first()
+    if doctor is None:
+        return None
+    doctor_role = getattr(doctor, "role", None) or ROLE_DOCTOR
+    if "role" in payload and payload.get("role") != doctor_role:
+        return None
+    if "hospital_id" in payload and payload.get("hospital_id") != doctor.hospital_id:
+        return None
+    return doctor
+
+
 def get_current_doctor(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
@@ -219,21 +241,8 @@ def get_current_doctor(
     )
     if creds is None:
         raise unauthorized
-    try:
-        payload = jwt.decode(creds.credentials, _jwt_secret(), algorithms=[JWT_ALGORITHM])
-        if payload.get("typ", "access") != "access":
-            raise unauthorized
-        doctor_id = int(payload["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError):
-        raise unauthorized
-
-    doctor = db.query(Doctors).filter(Doctors.id == doctor_id).first()
+    doctor = authenticate_access_token(creds.credentials, db)
     if doctor is None:
-        raise unauthorized
-    doctor_role = getattr(doctor, "role", None) or ROLE_DOCTOR
-    if "role" in payload and payload.get("role") != doctor_role:
-        raise unauthorized
-    if "hospital_id" in payload and payload.get("hospital_id") != doctor.hospital_id:
         raise unauthorized
     return doctor
 

@@ -24,6 +24,7 @@ from triage.state import (
     ConversationState,
     DoctorOption,
     PatientFacts,
+    doctor_option_to_dict,
     state_snapshot,
 )
 
@@ -116,7 +117,7 @@ def _stage_for_missing_symptoms(missing: list) -> str:
 
 
 def _doctor_options_dicts(current: ConversationState) -> list[dict]:
-    return [{"id": option.id, "name": option.name} for option in current.doctor_options]
+    return [doctor_option_to_dict(option) for option in current.doctor_options]
 
 
 def _write_state(state: dict, current: ConversationState) -> None:
@@ -303,7 +304,15 @@ def _recommend_doctors(
         append_event(state, "doctor_options_presented", options=[])
         return current, f"No {department} doctors are available right now. Please speak to the front desk.", []
 
-    options = tuple(DoctorOption(id=doctor.id, name=doctor.name) for doctor in doctors)
+    options = tuple(
+        DoctorOption(
+            id=doctor.id,
+            name=doctor.name,
+            specialty=doctor.department,
+            available=bool(doctor.available),
+        )
+        for doctor in doctors
+    )
     current = replace(current, stage=TriageStage.AWAITING_DOCTOR_CHOICE.value, doctor_options=options)
     option_dicts = _doctor_options_dicts(current)
     append_event(state, "doctor_options_presented", options=option_dicts)

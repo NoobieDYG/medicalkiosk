@@ -1,14 +1,23 @@
 import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext.jsx';
+import DashboardSplash from './DashboardSplash.jsx';
+import { useDashboardChrome } from './useDashboardChrome.js';
+import './doctor.css';
 
 export default function LoginPage() {
-  const { doctor, login } = useAuth();
+  const { doctor, loading, login } = useAuth();
   const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useDashboardChrome('Staff sign in');
+
+  if (loading) {
+    return <DashboardSplash message="Checking your session…" />;
+  }
 
   if (doctor) {
     const from = location.state?.from?.pathname || '/dr';
@@ -29,28 +38,47 @@ export default function LoginPage() {
   };
 
   return (
-    <div style={{ maxWidth: 360, margin: '80px auto', padding: 16 }}>
-      <h1>Doctor login</h1>
-      <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 12 }}>
-        <input
-          type="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
-        <input
-          type="password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
-        {error && <p style={{ color: 'crimson', margin: 0 }}>{error}</p>}
-        <button type="submit" disabled={submitting}>
-          {submitting ? 'Signing in…' : 'Sign in'}
-        </button>
-      </form>
+    <div className="dr-login">
+      <div className="dr-login-card">
+        <p className="dr-login-kicker">MedKiosk</p>
+        <h1 className="dr-login-title">Staff sign in</h1>
+        <p className="dr-login-copy">
+          Sign in to review the queue, complete visits, and print OPD slips.
+        </p>
+
+        <form className="dr-form" onSubmit={handleSubmit}>
+          <label className="dr-label" htmlFor="staff-email">
+            Email
+            <input
+              id="staff-email"
+              className="dr-input"
+              type="email"
+              name="email"
+              autoComplete="username"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+          </label>
+          <label className="dr-label" htmlFor="staff-password">
+            Password
+            <input
+              id="staff-password"
+              className="dr-input"
+              type="password"
+              name="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </label>
+          {error && <p className="dr-error">{error}</p>}
+          <button type="submit" className="dr-btn dr-btn--primary dr-btn--block" disabled={submitting}>
+            {submitting ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from config import settings
 from dashboard.audit import record_audit_event
+from dashboard.queue_bus import publish_queue_event
 from databases.db import get_db
 from databases.models import Queue, Triage, Visits
 from doctor.doctors import get_doctor_by_id
@@ -182,6 +183,15 @@ def finalize_triage(db: Session, session_id: str, state: dict) -> TriageEndRespo
     metrics.record_token_issued()
     metrics.record_session_completed()
     delete_session(session_id)
+    publish_queue_event(
+        {
+            "type": "token.issued",
+            "hospital_id": hospital_id,
+            "doctor_id": doctor.id,
+            "visit_id": visit_id,
+            "token_number": next_token,
+        }
+    )
 
     return TriageEndResponse(
         api_version=API_VERSION,

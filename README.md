@@ -16,6 +16,9 @@ The supported workflow is:
 8. Confirm the final details.
 9. Issue a queue token.
 10. Make a factual intake summary available to the authorized doctor.
+11. Show the issued token on the staff queue as soon as it is created.
+
+The patient kiosk at `/` is a mascot-guided intake: welcome, spoken and typed conversation, doctor cards, booking confirmation, token display, and an emergency staff-handoff screen. Staff sign in at `/dr`. After a token is issued or a visit is completed, the dashboard queue updates over an authenticated staff WebSocket.
 
 The LLM layer only extracts facts, classifies intent, answers general questions, and drafts a factual intake note. Emergency rules, validation, patient lookup, tenant scoping, doctor availability, token allocation, database writes, and final confirmation are deterministic and stay in application code. An LLM must never diagnose, prescribe, expose another patient's data, or issue a token without deterministic validation and explicit confirmation.
 
@@ -43,9 +46,9 @@ The primary deployment target is a **single-hospital installation** with one con
 | `backend/triage/` | Conversation orchestration, prompts, actions, events, sessions, versioned HTTP/WebSocket routes (`protocol.py`), voice |
 | `backend/patient/`, `backend/doctor/`, `backend/routing/` | Hospital-scoped patient/doctor operations and department routing |
 | `backend/databases/` | SQLAlchemy models and database/Redis clients |
-| `backend/dashboard/` | Doctor authentication, rotating refresh tokens, visit/token APIs, slips |
+| `backend/dashboard/` | Doctor authentication, rotating refresh tokens, visit/token APIs, slips, and the staff queue WebSocket |
 | `backend/tests/` | Backend unit tests |
-| `frontend/kiosk-react-porj/` | React kiosk UI and doctor dashboard |
+| `frontend/kiosk-react-porj/` | React kiosk UI (`/`) and staff dashboard (`/dr`) |
 | `implementation.md` | Implementation plan, phase status, and remaining work |
 | `docs/CONFIGURATION.md` | Reference for every environment variable, observability endpoints, and API versioning |
 | `docs/OPERATIONS.md` | Deployment profiles, backups/restore, model pinning/rollback, config export, incident response runbook |
@@ -118,8 +121,9 @@ poetry run python -m unittest discover -s tests -p "test_*.py"
 ## API and frontend contract
 
 - Kiosk and dashboard APIs are versioned under `/api/v1`. JSON responses and WebSocket frames carry `"api_version": "v1"`.
-- The kiosk connects to `WS .../api/v1/triage/ws/kiosk/{hospital_id}/{kiosk_id}` and shows a visible text fallback next to voice, with a prominent emergency screen when `emergency_escalation` is received.
+- The kiosk connects to `WS .../api/v1/triage/ws/kiosk/{hospital_id}/{kiosk_id}` and shows a visible text fallback next to voice, with a prominent emergency screen when `emergency_escalation` is received. Doctor option cards include name, specialty, and availability. After confirmation, the token screen shows the token number, doctor, and department.
 - Dashboard staff sessions use short-lived bearer access tokens plus rotating refresh tokens (`/api/v1/auth/refresh`, `/api/v1/auth/logout`).
+- The staff queue connects to `WS /api/v1/doctor/ws/queue`. The browser sends `{ "api_version": "v1", "type": "auth", "access_token": "<jwt>" }` as the first message; the JWT is not placed in the URL. The socket then emits `queue.ready` and `queue.updated` (`token.issued`, `visit.completed`) with hospital, doctor, visit, and token identifiers only. The dashboard refetches `GET /api/v1/doctor/tokens` on each event and keeps a slower poll as a reconnect safety net. Redis pub/sub fans events across API workers; if Redis is unavailable, the same worker still delivers events in-process. Doctors see only their own tokens; receptionist, hospital admin, and auditor accounts still see the hospital queue.
 - Operational checks: `GET /health` (liveness + component details), `GET /ready` (503 when database/Redis/model provider is unavailable), `GET /metrics` (Prometheus text, no PHI labels).
 - Every response includes `X-Request-ID` / `X-Correlation-ID`; structured request logs contain only method, route template, status, latency, and IDs.
 

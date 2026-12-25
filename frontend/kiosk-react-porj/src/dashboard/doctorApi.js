@@ -7,14 +7,80 @@ export const API_BASE = /\/api\/v1$/.test(RAW_API_BASE) ? RAW_API_BASE : `${RAW_
 const TOKEN_KEY = 'doctor_token';
 const REFRESH_TOKEN_KEY = 'doctor_refresh_token';
 const NO_REFRESH_PATHS = ['/auth/login', '/auth/refresh'];
+const memoryStore = new Map();
 
-export const getStoredToken = () => localStorage.getItem(TOKEN_KEY);
-export const storeToken = (token) => localStorage.setItem(TOKEN_KEY, token);
-export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
+function readStore(storage, key) {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 
-export const getStoredRefreshToken = () => localStorage.getItem(REFRESH_TOKEN_KEY);
-export const storeRefreshToken = (token) => localStorage.setItem(REFRESH_TOKEN_KEY, token);
-export const clearRefreshToken = () => localStorage.removeItem(REFRESH_TOKEN_KEY);
+function writeStore(storage, key, value) {
+  storage.setItem(key, value);
+}
+
+function removeStore(storage, key) {
+  try {
+    storage.removeItem(key);
+  } catch {
+    // Ignore storage access errors in private or blocked contexts.
+  }
+}
+
+function getStoredValue(key) {
+  return (
+    readStore(localStorage, key) ||
+    readStore(sessionStorage, key) ||
+    memoryStore.get(key) ||
+    null
+  );
+}
+
+function storeValue(key, value) {
+  try {
+    writeStore(localStorage, key, value);
+    removeStore(sessionStorage, key);
+    memoryStore.delete(key);
+    return;
+  } catch {
+    // localhost:5173 localStorage is shared with other apps and can be full.
+  }
+
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+    writeStore(localStorage, key, value);
+    removeStore(sessionStorage, key);
+    memoryStore.delete(key);
+    return;
+  } catch {
+    // Still full or unavailable.
+  }
+
+  try {
+    writeStore(sessionStorage, key, value);
+    memoryStore.set(key, value);
+    return;
+  } catch {
+    memoryStore.set(key, value);
+  }
+}
+
+function clearStoredValue(key) {
+  removeStore(localStorage, key);
+  removeStore(sessionStorage, key);
+  memoryStore.delete(key);
+}
+
+export const getStoredToken = () => getStoredValue(TOKEN_KEY);
+export const storeToken = (token) => storeValue(TOKEN_KEY, token);
+export const clearToken = () => clearStoredValue(TOKEN_KEY);
+
+export const getStoredRefreshToken = () => getStoredValue(REFRESH_TOKEN_KEY);
+export const storeRefreshToken = (token) => storeValue(REFRESH_TOKEN_KEY, token);
+export const clearRefreshToken = () => clearStoredValue(REFRESH_TOKEN_KEY);
 
 export const storeTokens = ({ access_token, refresh_token } = {}) => {
   if (access_token) storeToken(access_token);
@@ -25,6 +91,18 @@ export const clearTokens = () => {
   clearToken();
   clearRefreshToken();
 };
+
+export async function logoutRequest(refreshToken) {
+  try {
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken || null }),
+    });
+  } catch {
+    // Local session is cleared by the caller even if the network request fails.
+  }
+}
 
 let onUnauthorized = null;
 export const setUnauthorizedHandler = (fn) => {

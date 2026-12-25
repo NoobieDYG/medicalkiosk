@@ -36,16 +36,26 @@ function normalizeEmergency(message) {
 const EMPTY_SESSION = {
   transcriptLines: [],
   doctorList: null,
+  selectedDoctor: null,
   awaitingConfirmation: false,
   emergency: null,
   sessionId: null,
   currentStage: null,
 };
 
+function matchDoctorFromText(text, doctors) {
+  if (!text || !Array.isArray(doctors) || doctors.length === 0) return null;
+  const lower = String(text).toLowerCase();
+  return (
+    doctors.find((doctor) => doctor?.name && lower.includes(String(doctor.name).toLowerCase())) || null
+  );
+}
+
 export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued, onEmergency } = {}) {
   const [mascotState, setMascotState] = useState('idle'); // idle | listening | processing | talking
   const [transcriptLines, setTranscriptLines] = useState([]);
   const [doctorList, setDoctorList] = useState(null);
+  const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [emergency, setEmergency] = useState(null);
   const [sessionId, setSessionId] = useState(null);
@@ -57,6 +67,7 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued, on
   const socketRef = useRef(null);
   const micRef = useRef(null);
   const ttsRef = useRef(null);
+  const lastDoctorListRef = useRef([]);
   const onTokenIssuedRef = useRef(onTokenIssued);
   const onEmergencyRef = useRef(onEmergency);
 
@@ -77,6 +88,8 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued, on
     ttsRef.current?.clear();
     setTranscriptLines(EMPTY_SESSION.transcriptLines);
     setDoctorList(EMPTY_SESSION.doctorList);
+    setSelectedDoctor(EMPTY_SESSION.selectedDoctor);
+    lastDoctorListRef.current = [];
     setAwaitingConfirmation(EMPTY_SESSION.awaitingConfirmation);
     setEmergency(EMPTY_SESSION.emergency);
     setSessionId(EMPTY_SESSION.sessionId);
@@ -105,11 +118,13 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued, on
       },
       onTextMessage: (message) => {
         switch (message.type) {
-          case 'assistant_text':
+          case 'assistant_text': {
             setStatusError(null);
             setMascotState('talking');
             setTranscriptLines((lines) => [...lines, message.text]);
             if (message.session_id) setSessionId(message.session_id);
+            const matchedDoctor = matchDoctorFromText(message.text, lastDoctorListRef.current);
+            if (matchedDoctor) setSelectedDoctor(matchedDoctor);
             if (message.stage) {
               setCurrentStage(message.stage);
               // Stage is authoritative and rides on every assistant_text message,
@@ -123,9 +138,13 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued, on
               }
             }
             break;
+          }
           case 'structured_data':
             if (message.kind === 'doctor_list') {
-              setDoctorList(Array.isArray(message.items) ? message.items : []);
+              const items = Array.isArray(message.items) ? message.items : [];
+              lastDoctorListRef.current = items;
+              setDoctorList(items);
+              setSelectedDoctor(null);
             }
             break;
           case 'awaiting_confirmation':
@@ -271,7 +290,12 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued, on
       setStatusError('Not connected. Please wait or start over.');
       return;
     }
+    const match =
+      lastDoctorListRef.current.find((doctor) => doctor?.id === doctorId) ||
+      lastDoctorListRef.current.find((doctor) => Number(doctor?.id) === Number(doctorId)) ||
+      null;
     setStatusError(null);
+    setSelectedDoctor(match);
     setDoctorList(null);
     setMascotState('processing');
   }, []);
@@ -294,6 +318,7 @@ export default function useVoiceSession({ hospitalId, kioskId, onTokenIssued, on
     mascotState,
     transcriptLines,
     doctorList,
+    selectedDoctor,
     awaitingConfirmation,
     emergency,
     sessionId,

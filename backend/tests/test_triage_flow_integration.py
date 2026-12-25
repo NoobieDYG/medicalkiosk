@@ -99,6 +99,8 @@ class FullTriageFlowIntegrationTests(unittest.TestCase):
             self.assertTrue(result.finalize_requested)
             self.assertEqual(state["stage"], TriageStage.READY_TO_FINALIZE.value)
             self.assertEqual([option["name"] for option in state["doctor_options"]], ["Asha Rao"])
+            self.assertEqual(state["doctor_options"][0].get("specialty"), "General Medicine")
+            self.assertTrue(state["doctor_options"][0].get("available"))
             result = finalize_triage(self.db, state_session_id(state), state)
             return result, state
 

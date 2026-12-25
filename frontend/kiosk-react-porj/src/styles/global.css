@@ -23,6 +23,11 @@ body {
   overflow: hidden; /* kiosk = fixed viewport, no page scroll */
 }
 
+/* Staff dashboard restores page scroll; kiosk routes keep overflow hidden. */
+body.dr-app {
+  overflow: auto;
+}
+
 h1, h2, h3 {
   font-family: var(--font-display);
   font-weight: var(--weight-bold);

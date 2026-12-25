@@ -97,6 +97,7 @@ Public endpoints live under `/api/v1`:
 
 - `POST /api/v1/triage/start`, `/message`, `/end`, `/session/end`
 - `WS /api/v1/triage/ws/kiosk/{hospital_id}/{kiosk_id}`
+- `WS /api/v1/doctor/ws/queue` — staff queue updates. The browser connects, then sends `{ "api_version": "v1", "type": "auth", "access_token": "<jwt>" }` as the first message. The socket then emits `queue.ready` and `queue.updated` events (`token.issued`, `visit.completed`) with hospital, doctor, visit, and token identifiers only.
 - `POST /api/v1/auth/login`, `/refresh`, `/logout`; `GET|PATCH /api/v1/doctor/me`; `POST /api/v1/doctor/me/password`; `GET /api/v1/doctor/tokens`; `GET /api/v1/doctor/visits/{id}`; `PATCH .../slip`; `POST .../complete`
 - Legacy `GET|POST /api/v1/slip/{slip_id}` returns `410 Gone`; slips are printed from the doctor dashboard and handed to the patient.
 

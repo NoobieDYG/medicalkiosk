@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useAuth } from './AuthContext.jsx';
 import { apiFetch } from './doctorApi.js';
+import { roleLabel } from './roles.js';
 
 export default function ProfilePage() {
   const { doctor, setDoctor } = useAuth();
 
-  // ----- details form -----
   const [name, setName] = useState(doctor.name || '');
   const [phone, setPhone] = useState(doctor.phone || '');
   const [savingProfile, setSavingProfile] = useState(false);
@@ -40,7 +40,6 @@ export default function ProfilePage() {
     }
   };
 
-  // ----- password form -----
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -69,7 +68,10 @@ export default function ProfilePage() {
       setOldPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setPasswordMsg({ type: 'success', text: 'Password changed.' });
+      setPasswordMsg({
+        type: 'success',
+        text: 'Password changed. Other signed-in sessions were revoked. If this session later expires, sign in again with the new password.',
+      });
     } catch (err) {
       setPasswordMsg({ type: 'error', text: err.message });
     } finally {
@@ -79,15 +81,30 @@ export default function ProfilePage() {
 
   return (
     <div className="dr-page">
-      <h1 className="dr-page-title">Profile</h1>
+      <header className="dr-page-head">
+        <div>
+          <h1 className="dr-page-title">Profile</h1>
+          <p className="dr-page-lead">Update your contact details or change your password.</p>
+        </div>
+      </header>
 
       <div className="dr-profile">
         <section className="dr-card">
           <h2 className="dr-card-title">Your details</h2>
 
           <dl className="dr-detail-list">
-            <div><dt>Email</dt><dd>{doctor.email || '—'}</dd></div>
-            <div><dt>Department</dt><dd>{doctor.department || '—'}</dd></div>
+            <div>
+              <dt>Email</dt>
+              <dd>{doctor.email || '—'}</dd>
+            </div>
+            <div>
+              <dt>Department</dt>
+              <dd>{doctor.department || '—'}</dd>
+            </div>
+            <div>
+              <dt>Role</dt>
+              <dd>{roleLabel(doctor.role)}</dd>
+            </div>
           </dl>
 
           <form className="dr-form" onSubmit={handleProfileSubmit}>
@@ -97,6 +114,7 @@ export default function ProfilePage() {
                 className="dr-input"
                 type="text"
                 maxLength={100}
+                autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -107,6 +125,7 @@ export default function ProfilePage() {
                 className="dr-input"
                 type="tel"
                 maxLength={15}
+                autoComplete="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
               />

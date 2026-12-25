@@ -9,6 +9,7 @@ from app.observability import RequestContextMiddleware, health_report, metrics, 
 from config import settings, validate_settings
 from dashboard.routes_doctor import auth_router, doctor_router
 from dashboard.routes_slip import slip_router
+from dashboard.ws_queue import router as doctor_queue_ws_router
 from log_redaction import install_log_redaction
 from triage.protocol import API_VERSION
 from triage.router import router as triage_router
@@ -38,6 +39,7 @@ app.include_router(ws_router)
 app.include_router(slip_router)
 app.include_router(auth_router)
 app.include_router(doctor_router)
+app.include_router(doctor_queue_ws_router)
 
 
 @app.get("/health", tags=["ops"])

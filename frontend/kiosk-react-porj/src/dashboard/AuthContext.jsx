@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import {
   apiFetch,
   clearTokens,
+  getStoredRefreshToken,
   getStoredToken,
+  logoutRequest,
   setUnauthorizedHandler,
   storeTokens,
 } from './doctorApi.js';
@@ -13,9 +15,11 @@ export function AuthProvider({ children }) {
   const [doctor, setDoctor] = useState(null);
   const [loading, setLoading] = useState(Boolean(getStoredToken()));
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    const refreshToken = getStoredRefreshToken();
     clearTokens();
     setDoctor(null);
+    if (refreshToken) await logoutRequest(refreshToken);
   }, []);
 
   useEffect(() => {

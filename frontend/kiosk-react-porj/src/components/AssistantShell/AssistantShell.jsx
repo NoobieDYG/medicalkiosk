@@ -92,6 +92,7 @@ export default function AssistantShell() {
         mascotState={voiceSession.mascotState}
         transcriptLines={voiceSession.transcriptLines}
         doctorList={voiceSession.doctorList}
+        selectedDoctor={voiceSession.selectedDoctor}
         onSelectDoctor={voiceSession.sendSelection}
         micActive={voiceSession.micActive}
         onToggleMic={handleToggleMic}
@@ -110,7 +111,7 @@ export default function AssistantShell() {
   if (screen === SCREEN.TOKEN) {
     return (
       <TokenDisplay
-        token={token?.token_number ?? token}
+        token={token}
         onReset={handleReset}
       />
     );
