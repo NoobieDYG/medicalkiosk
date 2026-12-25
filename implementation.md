@@ -32,6 +32,13 @@ The following foundation work has been completed:
 - Scoped patient lookup, patient creation/update, doctor availability, schedules, and ICD routing by hospital.
 - Added PostgreSQL advisory-lock-based queue token allocation with row locking.
 
+OPD slip printing workflow implemented:
+
+- The doctor dashboard edits the slip fields (`PATCH /api/v1/doctor/visits/{id}/slip`), completes the visit (`POST /api/v1/doctor/visits/{id}/complete`), and then uses the **Print slip** button on the completed visit page. The button opens the browser print dialog with a print stylesheet that renders only the OPD slip (A5 page, clinic header, patient details, diagnosis, follow-ups, prescription) so the doctor can hand the printed slip to the patient.
+- Printing requires no delivery service, worker process, public base URL, messaging provider, PDF renderer, or new database tables. Completed slips stay read-only in the existing `visits` fields; clinic details come from `CLINIC_NAME`, `CLINIC_ADDRESS`, and `CLINIC_PHONE`.
+- Removed the earlier OPD document-link/delivery implementation (documents modules, channel adapters, worker, migration 0005, public/document/kiosk-binding/webhook routes, and patient link pages). Legacy `GET|POST /api/v1/slip/{slip_id}` returns `410 Gone`, and the kiosk token screen shows only the token number.
+- Verified with an added dashboard HTTP test covering save → complete → load slip for printing, read-only enforcement after completion, and removal of public document routes. Full suite: 97 tests (93 pass, 4 real-service skipped). Frontend `npm run lint` exits 0 with one pre-existing `AuthContext` fast-refresh warning; `npm run build` passes.
+
 Additional Phase 0–2/5 work completed:
 
 - Fixed triage prompt helpers to call the gateway (`_call_llm`) instead of an undefined legacy Gemini helper, and let provider failures reach deterministic fallback.
@@ -69,7 +76,7 @@ Typed events, authorization, audit, and log-redaction work completed:
 
 Versioned protocol, observability, and session-hardening work completed:
 
-- Versioned public APIs under `/api/v1`: triage HTTP (`start`, `message`, `end`, `session/end`), kiosk WebSocket (`/api/v1/triage/ws/kiosk/{hospital_id}/{kiosk_id}`), dashboard auth/doctor/visit routes, and public slips. `backend/triage/protocol.py` centralizes `API_VERSION`/`API_PREFIX` and stable event envelopes. Deprecated unversioned `/triage/*` and `/ws/kiosk/*` aliases remain temporarily for rollout.
+- Versioned public APIs under `/api/v1`: triage HTTP (`start`, `message`, `end`, `session/end`), kiosk WebSocket (`/api/v1/triage/ws/kiosk/{hospital_id}/{kiosk_id}`), dashboard auth/doctor/visit routes, and public slips (since retired to `410 Gone` in favour of dashboard printing). `backend/triage/protocol.py` centralizes `API_VERSION`/`API_PREFIX` and stable event envelopes. Deprecated unversioned `/triage/*` and `/ws/kiosk/*` aliases remain temporarily for rollout.
 - Stable versioned response types: HTTP triage responses include `api_version`, `emergency`, and `staff_handoff` flags; WebSocket frames include `assistant_text`, `structured_data` (doctor list), `awaiting_confirmation`, `emergency_escalation` (title/message/actions), `token_issued`, and `error` (including `code` for session expiry/unsupported version). WebSocket input validates JSON, protocol version, message type, empty/oversized messages, and transcription failures.
 - Frontend protocol updates (`websocket.js`, `useVoiceSession.js`, `sessionMachine.js`, `Conversation.jsx`, `AssistantShell.jsx`): defaults to the `/api/v1` WebSocket URL; shows current stage and voice status; always-visible text fallback with mic-error guidance; structured doctor cards degrade when specialty/availability fields are absent; prominent emergency/staff-handoff screen with `role="alert"` (no mic/doctor/confirm controls); correction hint; explicit confirmation preserved; patient transcript/doctor/session state exists only in React state and is cleared on reset, disconnect, token issuance, and unexpected socket close.
 - Dashboard API client now uses `/api/v1`, stores access + refresh tokens, performs a single shared refresh on 401 and retries once; `AuthContext` stores/clears both tokens.
@@ -92,9 +99,9 @@ Typed orchestration, safety validation, and operations work completed:
 - Added operational documentation (`docs/OPERATIONS.md`): development, single-hospital, multi-kiosk, and HA deployment profiles; health/readiness/metrics operations; backup and restore-test procedure; model upgrade/rollback; config export; incident-response runbook for PHI exposure, escalation spikes/model outage, brute force, and retention requests; network/physical security checklist.
 - Added a gated real-service integration suite (`backend/tests/test_real_services_integration.py`, enabled with `RUN_REAL_SERVICE_TESTS=1`) covering PostgreSQL migrations, Redis session storage/TTL, readiness/metrics, full HTTP intake finalization, concurrent service-day token allocation under PostgreSQL advisory locks, and versioned WebSocket emergency flow against real PostgreSQL/Redis/Ollama.
 
-The local verification suite now has 93 tests: 89 passed and 4 real-service tests skipped by default when `RUN_REAL_SERVICE_TESTS` is unset. Frontend production build and lint remain passing.
+The local verification suite now has 97 tests: 93 passed and 4 real-service tests skipped by default when `RUN_REAL_SERVICE_TESTS` is unset. Frontend production build passes; lint exits 0 with one pre-existing `AuthContext` fast-refresh warning.
 
-The gated real-service suite was then executed against the Docker Compose PostgreSQL 16 (pgvector) and Redis 7 services and all 4 tests passed: migrations on PostgreSQL, Redis-backed session storage/TTL, health/readiness/metrics, full HTTP intake finalization, concurrent service-day token allocation under PostgreSQL advisory locks, and versioned WebSocket emergency flow. The readiness model-host probe used a minimal local `/api/tags` stub because the Ollama image/model pull was not completed in this environment; pulling `llama3.2:3b` and running the same suite against real Ollama remains an optional final smoke check. No product phases remain unimplemented.
+The gated real-service suite was then executed against the Docker Compose PostgreSQL 16 (pgvector) and Redis 7 services and all 4 tests passed: migrations on PostgreSQL, Redis-backed session storage/TTL, health/readiness/metrics, full HTTP intake finalization, concurrent service-day token allocation under PostgreSQL advisory locks, and versioned WebSocket emergency flow. The readiness model-host probe used a minimal local `/api/tags` stub because the Ollama image/model pull was not completed in this environment; pulling `llama3.2:3b` and running the same suite against real Ollama remains an optional final smoke check. All product phases (0–11) are implemented; remaining work is browser print smoke testing and committing the uncommitted change set.
 
 ## 1. Product Boundary
 
@@ -183,8 +190,10 @@ The security model should distinguish:
 - `backend/databases/db.py`: database engine and session creation.
 - `backend/databases/redis_client.py`: Redis client configuration.
 - `backend/dashboard/auth.py`: doctor authentication and JWT handling.
-- `backend/dashboard/routes_doctor.py`: doctor dashboard and patient/visit access.
+- `backend/dashboard/routes_doctor.py`: doctor dashboard, patient/visit access, slip edits, and visit completion.
+- `backend/dashboard/slip.py`, `routes_slip.py`: OPD slip payload builder; retired legacy slip link routes (`410 Gone`).
 - `backend/tests/test_agentic_logic.py`: current behavior tests.
+- `backend/tests/test_dashboard_http.py`: dashboard auth, slip/complete print flow, and retired legacy slip route tests.
 
 ### Frontend
 
@@ -192,7 +201,8 @@ The security model should distinguish:
 - `frontend/kiosk-react-porj/src/lib/websocket.js`: browser WebSocket client.
 - `frontend/kiosk-react-porj/src/hooks/useVoiceSession.js`: audio session behavior.
 - `frontend/kiosk-react-porj/src/state/sessionMachine.js`: frontend screen state.
-- `frontend/kiosk-react-porj/src/dashboard/`: doctor dashboard screens and API access.
+- `frontend/kiosk-react-porj/src/dashboard/`: doctor dashboard screens, API access, and completed-visit slip printing (`VisitPage.jsx`, `doctor.css` print stylesheet).
+- `frontend/kiosk-react-porj/src/screens/TokenDisplay/`: kiosk token-number screen.
 
 ## 4. Target Architecture
 
@@ -849,3 +859,7 @@ The project is ready for an initial open-source release when:
 - synthetic test data covers normal, failure, and adversarial conversations;
 - the repository contains no secrets or real patient data;
 - the limitations and clinical scope are clearly documented.
+
+## Phase 11 — OPD slip printing flow (implemented)
+
+OPD slip handover is handled entirely at the hospital: the assigned doctor fills the slip fields from the dashboard, completes the visit, and clicks **Print slip**. The browser print dialog prints only the formatted OPD slip (A5, clinic header, patient details, diagnosis, follow-ups, prescription), which the doctor hands to the patient. Completed slips become read-only; legacy public slip links return `410 Gone`. No delivery service, worker, messaging channel, PDF renderer, public URL, or new migration is required. Configuration is documented in `docs/CONFIGURATION.md`; summary and verification are in the Implementation Progress section and `HANDOFF.md`.
