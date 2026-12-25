@@ -48,7 +48,7 @@ Retention cleanup is dry-run by default and must be scheduled explicitly (for ex
 | `OLLAMA_MODEL` | `llama3.2:3b` | No | Ollama model used for turn analysis, question answering, and intake summaries. |
 | `LLM_TIMEOUT_SECONDS` | `10` | No | Timeout for Ollama requests, in seconds. |
 | `GEMINI_API_KEY` | none | Conditional | Required only when `LLM_PROVIDER=gemini` and `LLM_LOCAL_ONLY=false`. Never expose to the browser. |
-| `GEMINI_MODEL` | `gemini-3.5-flash` | No | Gemini model used when the Gemini adapter is selected. |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | No | Gemini model used when the Gemini adapter is selected. |
 | `TRIAGE_LLM_TIMEOUT_MS` | `10000` | No | Gemini request timeout in milliseconds. |
 
 ## External embeddings (disabled in local-only mode)
@@ -76,7 +76,6 @@ ICD embedding routing only runs on PostgreSQL and never calls an external embedd
 | --- | --- | --- | --- |
 | `VITE_API_BASE_URL` | empty (same origin) | No | Backend **origin** only, for example `http://localhost:8000`. The dashboard API client automatically appends `/api/v1` (and does not double it if the value already ends with `/api/v1`). |
 | `VITE_WS_URL` | `ws://localhost:8000/api/v1/triage/ws/kiosk` | No | Versioned WebSocket base URL. Hospital and kiosk IDs are appended as `/{hospital_id}/{kiosk_id}`. |
-| `VITE_PUBLIC_BASE_URL` | browser origin | No | Public frontend URL embedded in the token slip QR code. |
 | `VITE_HOSPITAL_ID` | `1` | No | Hospital installation ID used by the kiosk WebSocket. Must match backend `HOSPITAL_ID`. |
 | `VITE_KIOSK_ID` | `1` | No | Kiosk device identifier used by the kiosk WebSocket. |
 
@@ -98,6 +97,7 @@ Public endpoints live under `/api/v1`:
 
 - `POST /api/v1/triage/start`, `/message`, `/end`, `/session/end`
 - `WS /api/v1/triage/ws/kiosk/{hospital_id}/{kiosk_id}`
-- `POST /api/v1/auth/login`, `/refresh`, `/logout`; `GET|PATCH /api/v1/doctor/me`; `POST /api/v1/doctor/me/password`; `GET /api/v1/doctor/tokens`; `GET /api/v1/doctor/visits/{id}`; `PATCH .../slip`; `POST .../complete`; `GET /api/v1/slip/{slip_id}`
+- `POST /api/v1/auth/login`, `/refresh`, `/logout`; `GET|PATCH /api/v1/doctor/me`; `POST /api/v1/doctor/me/password`; `GET /api/v1/doctor/tokens`; `GET /api/v1/doctor/visits/{id}`; `PATCH .../slip`; `POST .../complete`
+- Legacy `GET|POST /api/v1/slip/{slip_id}` returns `410 Gone`; slips are printed from the doctor dashboard and handed to the patient.
 
 All JSON payloads carry `"api_version": "v1"`. Unversioned legacy aliases (`/triage/*`, `/ws/kiosk/...`) have been removed; clients must use `/api/v1`. Browser WebSocket handshakes with an `Origin` outside `CORS_ORIGINS` are rejected. Dashboard endpoints require `Authorization: Bearer <access_token>`; use `refresh_token` from login with `/api/v1/auth/refresh` to rotate tokens.
